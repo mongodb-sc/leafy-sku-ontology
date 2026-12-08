@@ -1,0 +1,27 @@
+services:
+  - name: http
+    ingress: true
+    probes: true
+    port: 80
+    targetPort: 8080
+    protocol: TCP
+    type: ClusterIP
+
+ingress:
+  enabled: true
+  path: /
+  hosts:
+    - leafy-sku-ontology.sa.staging.corp.mongodb.com
+
+probes:
+  enabled: true
+  # The API exposes its health check at /api/health (no DB dependency).
+  path: /api/health
+
+mesh:
+  enabled: true
+
+# Runtime secret (MONGODB_URI) must exist in namespace `sa` as Kubernetes
+# secret `leafy-sku-ontology-secret` before the first deploy.
+envSecrets:
+  MONGODB_URI: leafy-sku-ontology-secret

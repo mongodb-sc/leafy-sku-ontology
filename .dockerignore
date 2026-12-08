@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+frontend/dist
+.env
+.env.*
+.local-mongo
+.local-mongo.uri
+.git
+.drone.yml
+scratch
+*.log
+.DS_Store

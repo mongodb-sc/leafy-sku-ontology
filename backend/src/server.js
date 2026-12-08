@@ -15,8 +15,9 @@ async function start() {
   }
 
   const app = createApp();
-  const server = app.listen(cfg.port, "127.0.0.1", () => {
-    console.log(`[api] Listening on http://127.0.0.1:${cfg.port}`);
+  const host = process.env.HOST || "127.0.0.1";
+  const server = app.listen(cfg.port, host, () => {
+    console.log(`[api] Listening on http://${host}:${cfg.port}`);
   });
 
   const shutdown = async () => {

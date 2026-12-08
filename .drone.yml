@@ -1,0 +1,48 @@
+kind: pipeline
+type: kubernetes
+name: default
+
+trigger:
+  branch:
+    - main
+  event:
+    - push
+
+steps:
+  - name: publish
+    image: plugins/kaniko-ecr
+    settings:
+      create_repository: true
+      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
+      repo: sa/leafy-sku-ontology
+      dockerfile: Dockerfile
+      context: .
+      tags:
+        - git-${DRONE_COMMIT_SHA:0:7}
+        - latest
+      access_key:
+        from_secret: ecr_access_key
+      secret_key:
+        from_secret: ecr_secret_key
+
+  - name: deploy-staging
+    image: public.ecr.aws/kanopy/drone-helm:v3
+    depends_on:
+      - publish
+    settings:
+      chart: mongodb/web-app
+      chart_version: 4.35.0
+      add_repos:
+        - mongodb=https://10gen.github.io/helm-charts
+      namespace: sa
+      release: leafy-sku-ontology
+      values:
+        - image.tag=git-${DRONE_COMMIT_SHA:0:7}
+        - image.repository=795250896452.dkr.ecr.us-east-1.amazonaws.com/sa/leafy-sku-ontology
+        - ingress.enabled=true
+        - ingress.hosts[0]=leafy-sku-ontology.sa.staging.corp.mongodb.com
+      values_files:
+        - environments/staging.yml
+      api_server: https://api.staging.corp.mongodb.com
+      kubernetes_token:
+        from_secret: staging_kubernetes_token
