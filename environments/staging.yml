@@ -21,6 +21,12 @@ probes:
 mesh:
   enabled: true
 
+resources:
+  requests:
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+
 # Runtime secret (MONGODB_URI) must exist in namespace `sa` as Kubernetes
 # secret `leafy-sku-ontology-secret` before the first deploy.
 envSecrets:
