@@ -25,3 +25,5 @@ mesh:
 # secret `leafy-sku-ontology-secret` before the first deploy.
 envSecrets:
   MONGODB_URI: leafy-sku-ontology-secret
+  LLM_API_KEY: leafy-sku-ontology-secret
+  LLM_MODEL: leafy-sku-ontology-secret
