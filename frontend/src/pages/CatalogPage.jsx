@@ -202,7 +202,7 @@ export function CatalogPage({
         <div className="card-title">
           <span className="row-wrap">
             <Search size={16} color="#00ed64" aria-hidden="true" />
-            <span>Merchant SKU Catalog &amp; Explainable Expansion</span>
+            <span>Merchant SKU Catalog</span>
           </span>
           <div className="row-wrap">
             {data?.inspector ? (

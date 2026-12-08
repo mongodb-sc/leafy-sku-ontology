@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>leafy SKU Ontology Demo: Walkthrough Talking Points</title>
+  <style>
+    :root {
+      --slate-950: #0b1220;
+      --slate-900: #111a2b;
+      --slate-800: #1a2539;
+      --slate-700: #2a3850;
+      --slate-400: #8b9ab3;
+      --slate-200: #d5dce8;
+      --slate-50: #f5f7fb;
+      --green: #00ed64;
+      --green-dim: #00a854;
+      --code-bg: #0a0f1a;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--slate-950);
+      color: var(--slate-200);
+      font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      font-size: 19px;
+      line-height: 1.55;
+    }
+
+    code, .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85em;
+    }
+
+    header {
+      padding: 40px 56px 28px;
+      border-bottom: 1px solid var(--slate-700);
+      background: linear-gradient(180deg, var(--slate-900), var(--slate-950));
+    }
+
+    .kicker {
+      color: var(--green);
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      font-size: 0.8em;
+      font-weight: 600;
+      margin: 0 0 8px;
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: 2.2em;
+      color: var(--slate-50);
+      font-weight: 700;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--slate-400);
+    }
+
+    nav.steps {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 22px;
+    }
+
+    nav.steps a {
+      color: var(--slate-200);
+      text-decoration: none;
+      background: var(--slate-800);
+      border: 1px solid var(--slate-700);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.85em;
+    }
+
+    nav.steps a:hover,
+    nav.steps a:focus-visible {
+      border-color: var(--green);
+      color: var(--green);
+      outline: none;
+    }
+
+    main {
+      padding: 32px 56px 64px;
+      max-width: 1100px;
+    }
+
+    section.step {
+      background: var(--slate-900);
+      border: 1px solid var(--slate-700);
+      border-left: 4px solid var(--green);
+      border-radius: 12px;
+      padding: 28px 32px;
+      margin-bottom: 28px;
+      scroll-margin-top: 24px;
+    }
+
+    section.step.gap {
+      border-left-color: var(--slate-400);
+    }
+
+    section.step h2 {
+      margin: 0 0 6px;
+      font-size: 1.45em;
+      color: var(--slate-50);
+      font-weight: 700;
+    }
+
+    .preset {
+      display: inline-block;
+      margin: 0 0 16px;
+      color: var(--slate-950);
+      background: var(--green);
+      padding: 3px 10px;
+      border-radius: 6px;
+      font-size: 0.8em;
+      font-weight: 600;
+    }
+
+    h3 {
+      margin: 18px 0 8px;
+      font-size: 0.8em;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--green);
+      font-weight: 600;
+    }
+
+    ul {
+      margin: 0;
+      padding-left: 22px;
+    }
+
+    li {
+      margin: 6px 0;
+    }
+
+    .key {
+      margin: 18px 0 0;
+      padding: 14px 18px;
+      background: var(--code-bg);
+      border: 1px solid var(--slate-700);
+      border-radius: 8px;
+      color: var(--slate-50);
+    }
+
+    .key strong {
+      color: var(--green);
+      font-weight: 600;
+    }
+
+    section.closing {
+      background: var(--slate-900);
+      border: 1px solid var(--slate-700);
+      border-radius: 12px;
+      padding: 28px 32px;
+    }
+
+    section.closing h2 {
+      margin: 0 0 10px;
+      font-size: 1.45em;
+      color: var(--slate-50);
+    }
+
+    footer {
+      padding: 0 56px 40px;
+      color: var(--slate-400);
+      font-size: 0.8em;
+    }
+
+    @media (max-width: 720px) {
+      header, main, footer { padding-left: 20px; padding-right: 20px; }
+      section.step, section.closing { padding: 22px 20px; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <p class="kicker">leafy SKU Ontology Demo</p>
+  <h1>Walkthrough Talking Points</h1>
+  <p class="subtitle">Six walkthrough steps (Step 6 is split into 6a and 6b in the UI). Each section lists what to show, then the points to make.</p>
+  <nav class="steps" aria-label="Walkthrough steps">
+    <a href="#step1">1 · Merchant SKU</a>
+    <a href="#step2">2 · Canonical Heineken</a>
+    <a href="#step3">3 · Alcohol Expansion</a>
+    <a href="#step4">4 · Salmon &amp; Tuna</a>
+    <a href="#step5">5 · Mac &amp; Cheese Review</a>
+    <a href="#step6a">6a · Malbec Gap</a>
+    <a href="#step6b">6b · House Special</a>
+    <a href="#closing">Closing</a>
+  </nav>
+</header>
+
+<main>
+
+  <section class="step" id="step1">
+    <h2>Step 1: Merchant SKU (<span class="mono">m01:8842</span>)</h2>
+    <span class="preset">Preset: 1 · Merchant SKU (m01:8842)</span>
+    <h3>What to show</h3>
+    <ul>
+      <li>Open the catalog and select the Walkthrough preset for <span class="mono">m01</span> / <span class="mono">8842</span>.</li>
+      <li>It shows <code>HEINEKEN BTL</code> with its image and preserved merchant metadata (330 ml, POS category BAR).</li>
+    </ul>
+    <h3>Talking points</h3>
+    <ul>
+      <li>Merchant SKUs keep their own facts, separate from taxonomy categories.</li>
+      <li>Lookups are scoped to the merchant. <span class="mono">sourceSkuId=1001</span> exists under both <span class="mono">m01</span> and <span class="mono">m06</span>, and they are different products.</li>
+      <li>The unique <span class="mono">{ merchantId, sourceSkuId }</span> index is what makes that work.</li>
+    </ul>
+    <p class="key"><strong>Key message:</strong> Lookups are scoped to the merchant, so reused source IDs never collide.</p>
+  </section>
+
+  <section class="step" id="step2">
+    <h2>Step 2: Canonical Heineken Bottle</h2>
+    <span class="preset">Preset: 2 · Canonical Heineken Bottle</span>
+    <h3>What to show</h3>
+    <ul>
+      <li>Filter by <span class="mono">product:heineken-original-330ml-bottle</span>.</li>
+    </ul>
+    <h3>Talking points</h3>
+    <ul>
+      <li>It returns exactly three merchant SKUs: <span class="mono">m01:8842</span>, <span class="mono">m06:HNK-330-BTL</span>, and <span class="mono">m11:BEV-409</span>.</li>
+      <li>It excludes the Heineken draft (<span class="mono">m03</span>), Heineken 0.0 (<span class="mono">m06:HNK-ZERO-330</span>), and <span class="mono">m11:BEV-410</span>.</li>
+      <li>The product grouping is a reference from each SKU to a canonical product. Merchants keep their own records, and the grouping is separate from taxonomy.</li>
+    </ul>
+    <p class="key"><strong>Key message:</strong> Canonical grouping links merchant records to one product without merging them.</p>
+  </section>
+
+  <section class="step" id="step3">
+    <h2>Step 3: Alcohol Expansion</h2>
+    <span class="preset">Preset: 3 · Alcohol Expansion</span>
+    <h3>What to show</h3>
+    <ul>
+      <li>Turn <code>Include descendants</code> off and on to compare the two views.</li>
+    </ul>
+    <h3>Talking points</h3>
+    <ul>
+      <li>Direct-only shows the <code>Alcohol</code> concept.</li>
+      <li>With descendants on, <span class="mono">$graphLookup</span> walks the subtree up to six hops and adds the bottle, draft, and wine SKUs.</li>
+      <li>Heineken 0.0 stays out because it is classified under <code>non-alcoholic-beer</code>, which is not in the alcohol subtree.</li>
+    </ul>
+    <p class="key"><strong>Key message:</strong> A category query is a graph traversal in one pipeline, not a join across several tables or a hand-maintained list.</p>
+  </section>
+
+  <section class="step" id="step4">
+    <h2>Step 4: Salmon &amp; Lateral Tuna</h2>
+    <span class="preset">Preset: 4 · Salmon &amp; Lateral Tuna</span>
+    <h3>What to show</h3>
+    <ul>
+      <li>Open the Ontology page on Salmon with lateral relationships on.</li>
+    </ul>
+    <h3>Talking points</h3>
+    <ul>
+      <li>The ancestor chain is <code>Food → Entrée → Seafood → Fatty fish → Salmon</code>, and the direct child is <code>Atlantic salmon</code>.</li>
+      <li>Tuna appears as a dashed <code>↔ related-to</code> peer.</li>
+      <li>The taxonomy is a single-parent hierarchy, so each concept has one parent. Lateral links are stored once and are not followed when you expand a category. Tuna's SKUs stay out of the Salmon results.</li>
+    </ul>
+    <p class="key"><strong>Key message:</strong> Lateral relationships add context without polluting category expansion.</p>
+  </section>
+
+  <section class="step" id="step5">
+    <h2>Step 5: Mac &amp; Cheese Review</h2>
+    <span class="preset">Preset: 5 · Mac &amp; Cheese Review</span>
+    <h3>What to show</h3>
+    <ul>
+      <li>Open Tag Review on <span class="mono">sku:m05:MAC-01</span> in Replay mode.</li>
+    </ul>
+    <h3>Talking points</h3>
+    <ul>
+      <li>The suggestion is <code>mac-and-cheese</code>, with evidence cited from the SKU name ("Truffle Baked Mac and Cheese") and a rationale.</li>
+      <li>The SKU's authoritative tags stay empty until someone clicks Accept and then Save Review Decision.</li>
+    </ul>
+    <p class="key"><strong>Key message:</strong> AI output is a suggestion. The review write runs in a multi-document transaction, and the suggestion stays in the separate <span class="mono">tagging_reviews</span> collection until it is accepted, so unaccepted suggestions never affect catalog queries.</p>
+  </section>
+
+  <section class="step gap" id="step6a">
+    <h2>Step 6a: Malbec Gap</h2>
+    <span class="preset">Preset: 6a · Malbec Gap</span>
+    <h3>What to show</h3>
+    <ul>
+      <li>Run the suggestion on <span class="mono">sku:m10:WINE-MAL-750</span> in Live mode first. With no server key set, it returns <code>LLM_NOT_CONFIGURED</code> and offers a switch to Replay.</li>
+      <li>Switch to Replay mode and run it again.</li>
+    </ul>
+    <h3>Talking points</h3>
+    <ul>
+      <li>The suggestion is <code>Red wine</code>, and <code>Malbec</code> is queued as a missing-concept proposal under <code>red-wine</code>.</li>
+      <li>Accepting <code>red-wine</code> does not add Malbec to <span class="mono">taxonomy_nodes</span>.</li>
+    </ul>
+    <p class="key"><strong>Key message:</strong> The system fails visibly and never silently switches to a fallback. Missing concepts are proposals for human review, not automatic taxonomy changes.</p>
+  </section>
+
+  <section class="step gap" id="step6b">
+    <h2>Step 6b: House Special Abstain</h2>
+    <span class="preset">Preset: 6b · House Special Abstain</span>
+    <h3>What to show</h3>
+    <ul>
+      <li>Open <span class="mono">sku:m02:HS-001</span> in Replay mode.</li>
+    </ul>
+    <h3>Talking points</h3>
+    <ul>
+      <li>It returns no suggestions, uncertainty is <code>high</code>, and there is an abstention reason.</li>
+    </ul>
+    <p class="key"><strong>Key message:</strong> When the evidence is too weak, the system abstains instead of guessing a category.</p>
+  </section>
+
+  <section class="closing" id="closing">
+    <h2>Closing</h2>
+    <p>Step 6 covers the honest-failure and human-review story. Steps 2 and 3 cover the query story. End on those two points.</p>
+  </section>
+
+</main>
+
+<footer>
+  Source: README.md, "6-Step Walkthrough" section, and the walkthrough presets in frontend/src/App.jsx.
+</footer>
+
+</body>
+</html>

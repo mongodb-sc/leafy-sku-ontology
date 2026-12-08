@@ -118,7 +118,7 @@ export default function App() {
               <div className="brand-title">
                 <span>SKU Ontology</span>
               </div>
-              <div className="brand-sub">MongoDB Operational Data Layer · Explainable PoC</div>
+              <div className="brand-sub">MongoDB Ontology / Graph PoC</div>
             </div>
           </div>
 
