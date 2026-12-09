@@ -310,13 +310,32 @@ function getPreLlmQueries(preLlm) {
   return lines;
 }
 
+function formatMs(value, { isIntegerServerStat = false } = {}) {
+  if (typeof value !== "number" || Number.isNaN(value)) return null;
+  if (value >= 1) {
+    return `${Math.round(value)} ms`;
+  }
+  if (value > 0) {
+    return `${value.toFixed(2)} ms`;
+  }
+  return isIntegerServerStat ? "<1 ms" : "0.00 ms";
+}
+
 function getServerTimeMs(inspector) {
   if (!inspector || typeof inspector !== "object") return null;
   if (typeof inspector.executionTimeMillis === "number") {
-    return { value: inspector.executionTimeMillis, source: "server" };
+    return {
+      value: inspector.executionTimeMillis,
+      formatted: formatMs(inspector.executionTimeMillis, { isIntegerServerStat: true }),
+      source: "server",
+    };
   }
   if (typeof inspector.dbTimeMs === "number") {
-    return { value: inspector.dbTimeMs, source: "driver" };
+    return {
+      value: inspector.dbTimeMs,
+      formatted: formatMs(inspector.dbTimeMs),
+      source: "driver",
+    };
   }
   return null;
 }
@@ -324,10 +343,16 @@ function getServerTimeMs(inspector) {
 function ExplainStageCard({ stage }) {
   const [expanded, setExpanded] = useState(false);
   const hasDetails = stage.details && Object.keys(stage.details).length > 0;
-  const timeVal =
+  const rawStageMs =
     typeof stage.executionTimeMillisEstimate === "number"
-      ? `${stage.executionTimeMillisEstimate}`
-      : "0";
+      ? stage.executionTimeMillisEstimate
+      : 0;
+  const timeVal =
+    rawStageMs >= 1
+      ? `${Math.round(rawStageMs)}`
+      : rawStageMs > 0
+        ? rawStageMs.toFixed(2)
+        : "<1";
 
   return (
     <div className="explain-stage-card">
@@ -471,7 +496,10 @@ function ExplainPlanView({ explain }) {
                 <div className="explain-summary-row">
                   <Clock size={14} className="explain-summary-icon" aria-hidden="true" />
                   <span>
-                    <strong className="explain-summary-val">{summary.executionTimeMillis} ms</strong> execution time
+                    <strong className="explain-summary-val">
+                      {formatMs(summary.executionTimeMillis, { isIntegerServerStat: true })}
+                    </strong>{" "}
+                    execution time
                   </span>
                 </div>
                 <div className="explain-summary-row">
@@ -635,7 +663,7 @@ export function QueryTimeTrigger({
   if (!inspector) return null;
 
   const timing = !hideTime ? getServerTimeMs(inspector) : null;
-  const timeText = timing ? `${timing.value} ms` : null;
+  const timeText = timing ? timing.formatted : null;
   const isActive = isOpen && activeTriggerId === resolvedId && activeTab === tab;
 
   const tooltip = [
@@ -735,7 +763,7 @@ export function QueryInspectorDrawer() {
                         : "Database round-trip time measured by the backend"
                     }
                   >
-                    DB {headerTiming.value} ms
+                    DB {headerTiming.formatted}
                   </span>
                 ) : null}
                 {inspector.hasMore ? (
