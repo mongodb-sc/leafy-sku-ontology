@@ -1,5 +1,5 @@
 import { sanitizeInspector } from "../db/client.js";
-import { MAX_CATALOG_PAGE_SIZE, MAX_HIERARCHY_DEPTH } from "../db/schema.js";
+import { MAX_CATALOG_PAGE_SIZE, MAX_HIERARCHY_DEPTH, MAX_ONTOLOGY_NODES } from "../db/schema.js";
 import { MERCHANTS } from "../seed/merchantsData.js";
 import { clampHops, expandConcept, resolveBreadcrumbsForConceptIds } from "./taxonomyService.js";
 
@@ -61,6 +61,91 @@ export async function getSkuById(db, skuId, taxonomyVersion) {
       collection: "merchant_skus",
       filter,
       consultedConceptIds: sku.conceptIds || [],
+      elapsedMs,
+    }),
+  };
+}
+
+export async function updateSkuClassification(
+  db,
+  { skuId, addConceptIds = [], removeConceptIds = [], canonicalProductId, taxonomyVersion },
+) {
+  const started = performance.now();
+  const filter = { _id: skuId, taxonomyVersion };
+  const sku = await db.collection("merchant_skus").findOne(filter, { maxTimeMS: DB_TIME_LIMIT_MS });
+  if (!sku) {
+    const err = new Error(`SKU '${skuId}' not found.`);
+    err.status = 404;
+    throw err;
+  }
+
+  const toAdd = Array.isArray(addConceptIds)
+    ? [...new Set(addConceptIds.map((id) => String(id).trim()).filter(Boolean))]
+    : [];
+  const toRemove = new Set(
+    Array.isArray(removeConceptIds)
+      ? removeConceptIds.map((id) => String(id).trim()).filter(Boolean)
+      : [],
+  );
+
+  if (toAdd.length > 0) {
+    const existingNodes = await db
+      .collection("taxonomy_nodes")
+      .find({ _id: { $in: toAdd }, taxonomyVersion }, { projection: { _id: 1 }, maxTimeMS: DB_TIME_LIMIT_MS })
+      .toArray();
+    const validSet = new Set(existingNodes.map((n) => n._id));
+    const missing = toAdd.filter((id) => !validSet.has(id));
+    if (missing.length > 0) {
+      const err = new Error(`Unknown conceptId(s): ${missing.join(", ")}.`);
+      err.status = 400;
+      throw err;
+    }
+  }
+
+  const nextConceptSet = new Set((sku.conceptIds || []).filter((id) => !toRemove.has(id)));
+  for (const id of toAdd) {
+    if (!toRemove.has(id)) nextConceptSet.add(id);
+  }
+  const nextConceptIds = [...nextConceptSet];
+  if (nextConceptIds.length > 20) {
+    const err = new Error("SKU cannot have more than 20 conceptIds.");
+    err.status = 400;
+    throw err;
+  }
+
+  const nextTagStatus =
+    nextConceptIds.length > 0
+      ? "accepted"
+      : sku.tagStatus === "accepted"
+        ? "untagged"
+        : sku.tagStatus;
+
+  const now = new Date().toISOString();
+  const $set = {
+    conceptIds: nextConceptIds,
+    tagStatus: nextTagStatus,
+    updatedAt: now,
+  };
+
+  if (canonicalProductId !== undefined) {
+    if (canonicalProductId === null || String(canonicalProductId).trim() === "") {
+      $set.canonicalProductId = null;
+    } else {
+      $set.canonicalProductId = String(canonicalProductId).trim();
+    }
+  }
+
+  await db.collection("merchant_skus").updateOne(filter, { $set });
+  const updated = await getSkuById(db, skuId, taxonomyVersion);
+  const elapsedMs = Number((performance.now() - started).toFixed(2));
+
+  return {
+    sku: updated.sku,
+    inspector: sanitizeInspector({
+      operation: "updateSkuClassification",
+      collection: "merchant_skus",
+      filter,
+      update: { $set },
       elapsedMs,
     }),
   };
@@ -129,6 +214,44 @@ function buildStructuredMatch(
     if (value) match[def.path] = value;
   }
   return match;
+}
+
+function buildFacetOnlyMatch(facetValues, excludeKey = null) {
+  const match = {};
+  for (const def of FACET_DEFS) {
+    if (def.key === excludeKey) continue;
+    const value = facetValues[def.key];
+    if (value) match[def.path] = value;
+  }
+  return match;
+}
+
+function buildBrowseExpansionStages({ conceptId, taxonomyVersion, hops }) {
+  const stages = [{ $match: { _id: conceptId, taxonomyVersion } }];
+  if (hops > 0) {
+    stages.push({
+      $graphLookup: {
+        from: "taxonomy_edges",
+        startWith: "$_id",
+        connectFromField: "targetID",
+        connectToField: "sourceID",
+        restrictSearchWithMatch: {
+          relationshipType: "parent-child",
+          taxonomyVersion,
+        },
+        maxDepth: hops - 1,
+        depthField: "traversalDepth",
+        as: "traversedEdges",
+      },
+    });
+  }
+  stages.push({
+    $project: {
+      conceptIds:
+        hops > 0 ? { $setUnion: [["$_id"], "$traversedEdges.targetID"] } : ["$_id"],
+    },
+  });
+  return stages;
 }
 
 // $vectorSearch prefilters accept $eq/$in, not bare values.
@@ -238,11 +361,14 @@ export async function querySkus(
   const searchText = (search || "").trim();
   const mode = resolveMode(searchText, searchMode);
 
+  const useSingleBrowseExpansion =
+    mode === "browse" && Boolean(conceptId) && Boolean(includeDescendants);
+
   let conceptFilter = null;
   let expansion = null;
   let consultedConceptIds = [];
 
-  if (conceptId) {
+  if (conceptId && !useSingleBrowseExpansion) {
     if (includeDescendants) {
       expansion = await expandConcept(db, conceptId, {
         direction: "descendants",
@@ -286,10 +412,137 @@ export async function querySkus(
   let mqlFilter = fullMatch;
   let searchStage = null;
   let vectorStage = null;
+  let resultsCollection = SKU_COLLECTION;
   let resultsPipeline = null;
   let facetPipeline = null;
+  let browseExpansionStages = null;
 
-  if (mode === "browse") {
+  if (useSingleBrowseExpansion) {
+    browseExpansionStages = buildBrowseExpansionStages({
+      conceptId,
+      taxonomyVersion,
+      hops: clampedHops,
+    });
+    const baseMatchWithoutConcept = buildStructuredMatch({
+      taxonomyVersion,
+      sourceSkuId,
+      canonicalProductId,
+      conceptFilter: null,
+      facetValues: {},
+    });
+    const activeFacetMatch = buildFacetOnlyMatch(activeFacets);
+    const fullMatchWithoutConcept = buildStructuredMatch({
+      taxonomyVersion,
+      sourceSkuId,
+      canonicalProductId,
+      conceptFilter: null,
+      facetValues: activeFacets,
+    });
+    const pageMatchWithoutConcept = cursor
+      ? { $and: [fullMatchWithoutConcept, { _id: { $gt: cursor } }] }
+      : fullMatchWithoutConcept;
+    const rowFacetMatch = cursor
+      ? Object.keys(activeFacetMatch).length > 0
+        ? { $and: [activeFacetMatch, { _id: { $gt: cursor } }] }
+        : { _id: { $gt: cursor } }
+      : activeFacetMatch;
+
+    const facetSpec = Object.fromEntries(
+      FACET_DEFS.map((def) => {
+        const fMatch = buildFacetOnlyMatch(activeFacets, def.key);
+        return [
+          def.key,
+          [
+            ...(Object.keys(fMatch).length > 0 ? [{ $match: fMatch }] : []),
+            { $unwind: `$${def.path}` },
+            { $group: { _id: `$${def.path}`, count: { $sum: 1 } } },
+            { $sort: { count: -1, _id: 1 } },
+          ],
+        ];
+      }),
+    );
+
+    const combinedPipeline = [
+      ...browseExpansionStages,
+      {
+        $lookup: {
+          from: SKU_COLLECTION,
+          localField: "conceptIds",
+          foreignField: "conceptIds",
+          pipeline: [
+            { $match: baseMatchWithoutConcept },
+            {
+              $facet: {
+                rows: [
+                  ...(Object.keys(rowFacetMatch).length > 0 ? [{ $match: rowFacetMatch }] : []),
+                  { $sort: { _id: 1 } },
+                  { $limit: clampedLimit + 1 },
+                ],
+                count: [
+                  ...(Object.keys(activeFacetMatch).length > 0 ? [{ $match: activeFacetMatch }] : []),
+                  { $count: "n" },
+                ],
+                ...facetSpec,
+              },
+            },
+          ],
+          as: "result",
+        },
+      },
+    ];
+
+    const [doc] = await db
+      .collection("taxonomy_nodes")
+      .aggregate(combinedPipeline, { maxTimeMS: DB_TIME_LIMIT_MS })
+      .toArray();
+    if (!doc) {
+      return {
+        notFoundConcept: conceptId,
+      };
+    }
+
+    consultedConceptIds = [...(doc.conceptIds || [conceptId])].sort();
+    truncated = consultedConceptIds.length > MAX_ONTOLOGY_NODES;
+    const lookupResult = doc.result?.[0] || {};
+    const rows = lookupResult.rows || [];
+    totalCount = lookupResult.count?.[0]?.n ?? 0;
+    hasMore = rows.length > clampedLimit;
+    items = hasMore ? rows.slice(0, clampedLimit) : rows;
+    nextCursor = hasMore ? items[items.length - 1]._id : null;
+    facetRaw = lookupResult;
+
+    resultsCollection = "taxonomy_nodes";
+    resultsPipeline = [
+      ...browseExpansionStages,
+      {
+        $lookup: {
+          from: SKU_COLLECTION,
+          localField: "conceptIds",
+          foreignField: "conceptIds",
+          pipeline: [
+            { $match: pageMatchWithoutConcept },
+            { $sort: { _id: 1 } },
+            { $limit: clampedLimit },
+          ],
+          as: "skus",
+        },
+      },
+      { $unwind: "$skus" },
+      { $replaceRoot: { newRoot: "$skus" } },
+    ];
+    facetPipeline = [
+      ...browseExpansionStages,
+      {
+        $lookup: {
+          from: SKU_COLLECTION,
+          localField: "conceptIds",
+          foreignField: "conceptIds",
+          pipeline: [{ $match: baseMatchWithoutConcept }, { $facet: facetSpec }],
+          as: "facets",
+        },
+      },
+    ];
+  } else if (mode === "browse") {
     const pageFilter = cursor ? { $and: [fullMatch, { _id: { $gt: cursor } }] } : fullMatch;
     mqlFilter = pageFilter;
     facetPipeline = buildFacetPipeline([{ $match: baseMatch }], args);
@@ -381,12 +634,18 @@ export async function querySkus(
               matchedTagId: cid,
               path: breadcrumbs[cid]?.slice(-1) || [{ id: cid, label: cid }],
             });
-          } else if (expansion?.paths?.[cid]) {
-            explanationPaths.push({
-              matchType: "descendant",
-              matchedTagId: cid,
-              path: expansion.paths[cid],
-            });
+          } else {
+            const crumb = breadcrumbs[cid];
+            const startIdx = crumb ? crumb.findIndex((step) => step.id === conceptId) : -1;
+            const descendantPath =
+              expansion?.paths?.[cid] || (startIdx >= 0 ? crumb.slice(startIdx) : null);
+            if (descendantPath) {
+              explanationPaths.push({
+                matchType: "descendant",
+                matchedTagId: cid,
+                path: descendantPath,
+              });
+            }
           }
         }
       }
@@ -425,7 +684,7 @@ export async function querySkus(
     inspector: sanitizeInspector({
       operation: "querySkus",
       mode,
-      collection: "merchant_skus",
+      collection: resultsCollection,
       mqlFilter,
       sort: sortByMode,
       searchStage,
@@ -436,24 +695,34 @@ export async function querySkus(
         mode === "semantic"
           ? "computed in memory over the semantic candidate set (not disjunctive)"
           : "one $facet aggregation; each facet excludes its own filter (disjunctive)",
-      categoryExpansion: expansion
+      categoryExpansion: useSingleBrowseExpansion
         ? {
             selectedConceptId: conceptId,
             includeDescendants: true,
             hops: clampedHops,
-            pipeline: expansion.inspector.pipeline,
+            combinedWithLookup: true,
+            pipeline: browseExpansionStages,
             edgeFilter: { relationshipType: "parent-child", taxonomyVersion },
             lateralExcluded: true,
           }
-        : conceptId
+        : expansion
           ? {
               selectedConceptId: conceptId,
-              includeDescendants: false,
-              hops: 0,
-              pipeline: null,
+              includeDescendants: true,
+              hops: clampedHops,
+              pipeline: expansion.inspector.pipeline,
+              edgeFilter: { relationshipType: "parent-child", taxonomyVersion },
               lateralExcluded: true,
             }
-          : null,
+          : conceptId
+            ? {
+                selectedConceptId: conceptId,
+                includeDescendants: false,
+                hops: 0,
+                pipeline: null,
+                lateralExcluded: true,
+              }
+            : null,
       attributeFilters,
       consultedConceptIds,
       evidencePaths: enrichedItems.slice(0, 10).map((s) => ({

@@ -437,3 +437,93 @@ export async function resolveBreadcrumbsForConceptIds(db, conceptIds, taxonomyVe
   }
   return out;
 }
+
+export function slugifyConceptId(label) {
+  return String(label || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export async function createConceptNode(
+  db,
+  { conceptId, label, parentId = null, description = "", synonyms = [], taxonomyVersion, session = null },
+) {
+  const sessionOpt = session ? { session } : {};
+  const cleanLabel = String(label || "").trim();
+  if (!cleanLabel) {
+    const err = new Error("Concept label is required.");
+    err.status = 400;
+    throw err;
+  }
+
+  const cleanId = slugifyConceptId(conceptId || cleanLabel);
+  if (!cleanId) {
+    const err = new Error("Concept ID must contain alphanumeric characters.");
+    err.status = 400;
+    throw err;
+  }
+
+  const existingNode = await db
+    .collection("taxonomy_nodes")
+    .findOne({ _id: cleanId, taxonomyVersion }, sessionOpt);
+
+  if (existingNode) {
+    const err = new Error(`Concept '${cleanId}' already exists in taxonomy.`);
+    err.status = 409;
+    throw err;
+  }
+
+  let edgeDoc = null;
+  if (parentId) {
+    const parentNode = await db
+      .collection("taxonomy_nodes")
+      .findOne({ _id: parentId, taxonomyVersion }, sessionOpt);
+    if (!parentNode) {
+      const err = new Error(`Parent concept '${parentId}' not found.`);
+      err.status = 404;
+      throw err;
+    }
+
+    const parentEdges = await db
+      .collection("taxonomy_edges")
+      .find({ taxonomyVersion, relationshipType: "parent-child" }, sessionOpt)
+      .toArray();
+    const parentDepth = buildAncestorChain(parentId, parentEdges).length;
+    if (parentDepth + 1 > MAX_HIERARCHY_DEPTH) {
+      const err = new Error(
+        `Adding child under '${parentId}' would exceed max hierarchy depth of ${MAX_HIERARCHY_DEPTH} edges.`,
+      );
+      err.status = 400;
+      throw err;
+    }
+
+    edgeDoc = {
+      _id: `edge:parent:${parentId}:${cleanId}`,
+      sourceID: parentId,
+      targetID: cleanId,
+      relationshipType: "parent-child",
+      taxonomyVersion,
+    };
+  }
+
+  const cleanSynonyms = Array.isArray(synonyms)
+    ? [...new Set(synonyms.map((s) => String(s).trim()).filter(Boolean))]
+    : [];
+
+  const nodeDoc = {
+    _id: cleanId,
+    label: cleanLabel,
+    synonyms: cleanSynonyms,
+    description: String(description || "").trim() || `${cleanLabel} concept.`,
+    taxonomyVersion,
+  };
+
+  await db.collection("taxonomy_nodes").insertOne(nodeDoc, sessionOpt);
+  if (edgeDoc) {
+    await db.collection("taxonomy_edges").insertOne(edgeDoc, sessionOpt);
+  }
+
+  return { node: nodeDoc, edge: edgeDoc };
+}

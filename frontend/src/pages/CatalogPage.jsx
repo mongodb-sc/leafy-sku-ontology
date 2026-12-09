@@ -32,6 +32,16 @@ const MODE_LABELS = {
   semantic: "semantic search",
 };
 
+const ONTOLOGY_LEVEL_STYLES = [
+  { background: "rgba(0, 237, 100, 0.14)", borderColor: "rgba(0, 237, 100, 0.45)", color: "#00ed64" },
+  { background: "rgba(6, 182, 212, 0.14)", borderColor: "rgba(6, 182, 212, 0.45)", color: "#22d3ee" },
+  { background: "rgba(96, 165, 250, 0.14)", borderColor: "rgba(96, 165, 250, 0.45)", color: "#60a5fa" },
+  { background: "rgba(167, 139, 250, 0.14)", borderColor: "rgba(167, 139, 250, 0.45)", color: "#c4b5fd" },
+  { background: "rgba(251, 191, 36, 0.14)", borderColor: "rgba(251, 191, 36, 0.45)", color: "#fcd34d" },
+  { background: "rgba(251, 113, 133, 0.14)", borderColor: "rgba(251, 113, 133, 0.45)", color: "#fda4af" },
+  { background: "rgba(45, 212, 191, 0.14)", borderColor: "rgba(45, 212, 191, 0.45)", color: "#5eead4" },
+];
+
 // Dropdown options come from the server's facet buckets (counts reflect the other active filters).
 // The selected value is kept even when its count is zero, so the control stays in sync.
 function facetOptions(data, key, selected) {
@@ -668,8 +678,23 @@ export function CatalogPage({
                 <div className="kv-key" style={{ marginBottom: "0.35rem" }}>
                   Canonical Product Reference (Explicit Fixture Mapping)
                 </div>
-                <div className="callout mono" style={{ fontSize: "0.78rem" }}>
-                  {activeSku.canonicalProductId || "null — distinct merchant offering"}
+                <div className="callout" style={{ fontSize: "0.78rem" }}>
+                  {activeSku.canonicalProductId ? (
+                    <button
+                      type="button"
+                      className="badge badge-inherited mono"
+                      style={{ cursor: "pointer", fontSize: "0.76rem", padding: "0.28rem 0.55rem" }}
+                      title="Click to filter catalog SKUs by this canonical product ID"
+                      onClick={() => {
+                        updateFilter({ canonicalProductId: activeSku.canonicalProductId });
+                        setSelectedSkuId(null);
+                      }}
+                    >
+                      {activeSku.canonicalProductId}
+                    </button>
+                  ) : (
+                    <span className="mono">null — distinct merchant offering</span>
+                  )}
                 </div>
               </div>
 
@@ -684,30 +709,57 @@ export function CatalogPage({
                 ) : (
                   <div className="stack-sm">
                     {activeSku.resolvedTags.map((tag) => (
-                      <div
-                        key={tag.conceptId}
-                        className="callout callout-ok"
-                        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}
-                      >
-                        <div>
+                      <div key={tag.conceptId} className="callout callout-ok stack-sm" style={{ gap: "0.45rem" }}>
+                        <div className="row-wrap" style={{ justifyContent: "space-between", alignItems: "center" }}>
                           <div style={{ fontWeight: 700, color: "var(--text-pri)" }}>
                             {tag.label}{" "}
                             <span className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
                               ({tag.conceptId})
                             </span>
                           </div>
-                          <div className="mono" style={{ fontSize: "0.72rem", color: "var(--accent)" }}>
-                            {tag.breadcrumb.map((b) => b.label).join(" → ")}
-                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: "0.16rem 0.45rem", fontSize: "0.7rem", gap: "0.25rem" }}
+                            onClick={() => onOpenOntology(tag.conceptId)}
+                          >
+                            <GitBranch size={11} />
+                            Ontology
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => onOpenOntology(tag.conceptId)}
-                        >
-                          <GitBranch size={13} />
-                          Ontology
-                        </button>
+                        <div className="row-wrap" style={{ gap: "0.3rem", alignItems: "center" }}>
+                          {tag.breadcrumb.map((b, idx) => {
+                            const levelStyle = ONTOLOGY_LEVEL_STYLES[idx % ONTOLOGY_LEVEL_STYLES.length];
+                            return (
+                              <React.Fragment key={b.id}>
+                                {idx > 0 ? (
+                                  <span className="mono" style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
+                                    →
+                                  </span>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="badge mono"
+                                  style={{
+                                    cursor: "pointer",
+                                    border: `1px solid ${levelStyle.borderColor}`,
+                                    background: levelStyle.background,
+                                    color: levelStyle.color,
+                                    fontSize: "0.72rem",
+                                    padding: "0.2rem 0.48rem",
+                                  }}
+                                  title={`Level ${idx + 1} — click to filter SKUs by ${b.label}`}
+                                  onClick={() => {
+                                    updateFilter({ conceptId: b.id, includeDescendants: true });
+                                    setSelectedSkuId(null);
+                                  }}
+                                >
+                                  {b.label}
+                                </button>
+                              </React.Fragment>
+                            );
+                          })}
+                        </div>
                       </div>
                     ))}
                   </div>

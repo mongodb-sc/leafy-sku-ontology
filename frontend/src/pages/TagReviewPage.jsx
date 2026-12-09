@@ -1,8 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Code2, HelpCircle, Sparkles, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Code2, HelpCircle, Link2, Plus, Sparkles, Tag, XCircle } from "lucide-react";
 import { api } from "../api/client.js";
 import { QueryInspector } from "../components/QueryInspector.jsx";
 import { SkuImage } from "../components/SkuImage.jsx";
+
+function slugify(text) {
+  return String(text || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
 
 function InspectButton({ onClick, title, label }) {
   return (
@@ -28,16 +36,29 @@ function InspectButton({ onClick, title, label }) {
 
 export function TagReviewPage({
   concepts,
+  canonicalProductIds = [],
   selectedSkuId,
   onSelectSkuId,
   onSkuUpdated,
+  onOpenOntology,
 }) {
   const [state, setState] = useState(null);
   const [skuDetail, setSkuDetail] = useState(null);
-  const [mode, setMode] = useState("replay");
+  const [mode, setMode] = useState("live");
   const [branchConceptId, setBranchConceptId] = useState("");
   const [activeReview, setActiveReview] = useState(null);
   const [draftDecisions, setDraftDecisions] = useState({});
+  const [manualConceptId, setManualConceptId] = useState("");
+  const [canonicalDraft, setCanonicalDraft] = useState("");
+  const [publishingItem, setPublishingItem] = useState(null);
+  const [publishForm, setPublishForm] = useState({
+    conceptId: "",
+    label: "",
+    parentId: "",
+    description: "",
+    synonyms: "",
+    attachToSku: true,
+  });
   const [inspector, setInspector] = useState(null);
   const [queueInspector, setQueueInspector] = useState(null);
   const [skuInspector, setSkuInspector] = useState(null);
@@ -91,6 +112,8 @@ export function TagReviewPage({
       .then((res) => {
         if (!active) return;
         setSkuDetail(res.sku);
+        setCanonicalDraft(res.sku?.canonicalProductId || "");
+        setManualConceptId("");
         setSkuInspector(res.inspector);
         setInspector(res.inspector);
       })
@@ -138,6 +161,31 @@ export function TagReviewPage({
         init[s.conceptId] = s.decision || "pending";
       }
       setDraftDecisions(init);
+
+      // Pre-select the top recommended concept in the Add Ontology Tag dropdown
+      // and pre-fill a suggested canonical product ID if none is set yet.
+      const existingConceptIds = new Set(res.sku?.conceptIds || []);
+      const recommendedSuggestion = (res.review.suggestions || []).find(
+        (s) => s.conceptId && !existingConceptIds.has(s.conceptId),
+      );
+      if (recommendedSuggestion) {
+        setManualConceptId(recommendedSuggestion.conceptId);
+      }
+      if (!res.sku?.canonicalProductId && recommendedSuggestion && res.sku?.name) {
+        setCanonicalDraft(`product:${slugify(res.sku.name)}`);
+      } else if (res.sku?.canonicalProductId) {
+        setCanonicalDraft(res.sku.canonicalProductId);
+      }
+
+      if (res.autoTagged) {
+        const refreshedSku = await api.getSku(res.sku._id);
+        setSkuDetail(refreshedSku.sku);
+        setSaveBanner(
+          `High confidence — auto-tagged ${res.sku.name} with: ${res.sku.conceptIds.join(", ")}.`,
+        );
+        onSkuUpdated?.();
+      }
+
       await loadTaggingState();
     } catch (err) {
       if (runMode === "live") {
@@ -186,20 +234,127 @@ export function TagReviewPage({
   };
 
   const handleRemoveAcceptedTag = async (conceptId) => {
-    if (!activeReview) return;
+    if (!skuDetail) return;
     setBusy(true);
+    setLiveError(null);
+    setSaveBanner(null);
     try {
-      const res = await api.submitDecision(activeReview._id, {
-        decisions: draftDecisions,
+      const res = await api.updateSkuClassification(skuDetail._id, {
         removeConceptIds: [conceptId],
       });
-      setActiveReview(res.review);
-      setDecisionInspector(res.inspector);
+      setSkuDetail(res.sku);
+      setSkuInspector(res.inspector);
       setInspector(res.inspector);
-      const refreshedSku = await api.getSku(res.sku._id);
-      setSkuDetail(refreshedSku.sku);
       await loadTaggingState();
       onSkuUpdated?.();
+    } catch (err) {
+      setLiveError({ message: err.message, code: "CLASSIFICATION_ERROR", canSwitchToReplay: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleManualAddTag = async () => {
+    if (!skuDetail || !manualConceptId) return;
+    setBusy(true);
+    setLiveError(null);
+    setSaveBanner(null);
+    try {
+      const res = await api.updateSkuClassification(skuDetail._id, {
+        addConceptIds: [manualConceptId],
+      });
+      setSkuDetail(res.sku);
+      setSkuInspector(res.inspector);
+      setInspector(res.inspector);
+      setManualConceptId("");
+      await loadTaggingState();
+      onSkuUpdated?.();
+      setSaveBanner(`Added tag '${conceptLabel(manualConceptId)}' to ${res.sku.name}.`);
+    } catch (err) {
+      setLiveError({ message: err.message, code: "CLASSIFICATION_ERROR", canSwitchToReplay: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveCanonicalId = async (nextValue) => {
+    if (!skuDetail) return;
+    setBusy(true);
+    setLiveError(null);
+    setSaveBanner(null);
+    try {
+      const res = await api.updateSkuClassification(skuDetail._id, {
+        canonicalProductId: nextValue,
+      });
+      setSkuDetail(res.sku);
+      setCanonicalDraft(res.sku?.canonicalProductId || "");
+      setSkuInspector(res.inspector);
+      setInspector(res.inspector);
+      await loadTaggingState();
+      onSkuUpdated?.();
+      setSaveBanner(
+        res.sku.canonicalProductId
+          ? `Set canonicalProductId to '${res.sku.canonicalProductId}' on ${res.sku.name}.`
+          : `Cleared canonicalProductId on ${res.sku.name}.`,
+      );
+    } catch (err) {
+      setLiveError({ message: err.message, code: "CLASSIFICATION_ERROR", canSwitchToReplay: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openPublishForm = (item) => {
+    setPublishingItem(item);
+    setPublishForm({
+      conceptId: slugify(item.proposedLabel),
+      label: item.proposedLabel || "",
+      parentId: item.proposedParentId || "",
+      description: item.rationale || "",
+      synonyms: "",
+      attachToSku: true,
+    });
+  };
+
+  const handlePublishMissingConcept = async (e) => {
+    e.preventDefault();
+    if (!publishingItem) return;
+    setBusy(true);
+    setLiveError(null);
+    setSaveBanner(null);
+    try {
+      const synonyms = publishForm.synonyms
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await api.publishMissingConcept(
+        publishingItem.reviewId,
+        publishingItem.proposalId,
+        {
+          conceptId: publishForm.conceptId,
+          label: publishForm.label,
+          parentId: publishForm.parentId || null,
+          description: publishForm.description,
+          synonyms,
+          attachToSku: publishForm.attachToSku,
+        },
+      );
+      setPublishingItem(null);
+      setInspector(res.inspector);
+      if (selectedSkuId) {
+        const refreshedSku = await api.getSku(selectedSkuId);
+        setSkuDetail(refreshedSku.sku);
+        setCanonicalDraft(refreshedSku.sku?.canonicalProductId || "");
+      }
+      await loadTaggingState();
+      onSkuUpdated?.();
+      setSaveBanner(
+        `Added '${res.node.label}' (${res.node._id}) to the ontology${
+          res.sku ? ` and tagged ${res.sku.name}` : ""
+        }.`,
+      );
+    } catch (err) {
+      setLiveError({ message: err.message, code: "PUBLISH_CONCEPT_ERROR", canSwitchToReplay: false });
     } finally {
       setBusy(false);
     }
@@ -352,29 +507,144 @@ export function TagReviewPage({
               </span>
             </div>
             <p style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.6rem" }}>
-              Gaps stay queued for taxonomy-owner review. They receive no concept ID and never alter catalog results.
+              Gaps stay queued until a taxonomy owner promotes them into <span className="mono">taxonomy_nodes</span> and <span className="mono">taxonomy_edges</span>.
             </p>
             {(state?.missingConceptQueue || []).length === 0 ? (
               <div className="callout">No missing-concept proposals queued yet. Try suggesting tags for Malbec.</div>
             ) : (
               <div className="stack-sm">
-                {state.missingConceptQueue.map((item) => (
-                  <div key={item.proposalId} className="callout callout-warn">
-                    <div className="row-wrap" style={{ justifyContent: "space-between" }}>
-                      <strong>{item.proposedLabel}</strong>
-                      <span className="badge badge-proposed">QUEUED · NOT PUBLISHED</span>
+                {state.missingConceptQueue.map((item) => {
+                  const isEditing =
+                    publishingItem?.reviewId === item.reviewId &&
+                    publishingItem?.proposalId === item.proposalId;
+                  return (
+                    <div key={`${item.reviewId}:${item.proposalId}`} className="callout callout-warn">
+                      <div className="row-wrap" style={{ justifyContent: "space-between" }}>
+                        <strong>{item.proposedLabel}</strong>
+                        <span className="badge badge-proposed">QUEUED</span>
+                      </div>
+                      <div className="mono" style={{ fontSize: "0.72rem", marginTop: "0.25rem" }}>
+                        Parent: {conceptLabel(item.proposedParentId)} ({item.proposedParentId})
+                      </div>
+                      <div className="mono" style={{ fontSize: "0.7rem", opacity: 0.9, marginTop: "0.2rem" }}>
+                        Evidence ({item.evidence?.field}): "{item.evidence?.value}"
+                      </div>
+                      <div style={{ fontSize: "0.72rem", marginTop: "0.25rem" }}>
+                        From {item.skuName} ({item.skuId})
+                      </div>
+
+                      {!isEditing ? (
+                        <div style={{ marginTop: "0.5rem" }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={busy}
+                            onClick={() => openPublishForm(item)}
+                          >
+                            <Plus size={13} />
+                            Add to Ontology
+                          </button>
+                        </div>
+                      ) : (
+                        <form onSubmit={handlePublishMissingConcept} className="stack-sm" style={{ marginTop: "0.6rem" }}>
+                          <div className="field">
+                            <label htmlFor={`pub-label-${item.proposalId}`}>Concept Label</label>
+                            <input
+                              id={`pub-label-${item.proposalId}`}
+                              className="input"
+                              value={publishForm.label}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({
+                                  ...prev,
+                                  label: e.target.value,
+                                  conceptId: slugify(e.target.value),
+                                }))
+                              }
+                              required
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`pub-id-${item.proposalId}`}>Concept ID (slug)</label>
+                            <input
+                              id={`pub-id-${item.proposalId}`}
+                              className="input mono"
+                              value={publishForm.conceptId}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, conceptId: e.target.value }))
+                              }
+                              required
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`pub-parent-${item.proposalId}`}>Parent Concept</label>
+                            <select
+                              id={`pub-parent-${item.proposalId}`}
+                              className="select"
+                              value={publishForm.parentId}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, parentId: e.target.value }))
+                              }
+                            >
+                              <option value="">(Root concept — depth 0)</option>
+                              {concepts.map((c) => (
+                                <option key={c._id} value={c._id}>
+                                  {"— ".repeat(c.depth || 0)}
+                                  {c.label} ({c._id})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`pub-desc-${item.proposalId}`}>Description</label>
+                            <input
+                              id={`pub-desc-${item.proposalId}`}
+                              className="input"
+                              value={publishForm.description}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, description: e.target.value }))
+                              }
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`pub-syn-${item.proposalId}`}>Synonyms (comma-separated)</label>
+                            <input
+                              id={`pub-syn-${item.proposalId}`}
+                              className="input"
+                              placeholder="e.g. argentine malbec, cahors"
+                              value={publishForm.synonyms}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, synonyms: e.target.value }))
+                              }
+                            />
+                          </div>
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={publishForm.attachToSku}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, attachToSku: e.target.checked }))
+                              }
+                            />
+                            <span>Also tag {item.skuName}</span>
+                          </label>
+                          <div className="row-wrap">
+                            <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                              Confirm &amp; Add Node
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={busy}
+                              onClick={() => setPublishingItem(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
                     </div>
-                    <div className="mono" style={{ fontSize: "0.72rem", marginTop: "0.25rem" }}>
-                      Parent: {conceptLabel(item.proposedParentId)} ({item.proposedParentId})
-                    </div>
-                    <div className="mono" style={{ fontSize: "0.7rem", opacity: 0.9, marginTop: "0.2rem" }}>
-                      Evidence ({item.evidence?.field}): "{item.evidence?.value}"
-                    </div>
-                    <div style={{ fontSize: "0.72rem", marginTop: "0.25rem" }}>
-                      From {item.skuName} ({item.skuId})
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -420,28 +690,114 @@ export function TagReviewPage({
                         <span key={t.conceptId} className="badge badge-accepted">
                           <CheckCircle2 size={11} aria-hidden="true" />
                           ACCEPTED: {t.label}
-                          {activeReview ? (
-                            <button
-                              type="button"
-                              aria-label={`Remove accepted tag ${t.label}`}
-                              style={{
-                                background: "transparent",
-                                border: 0,
-                                color: "inherit",
-                                cursor: "pointer",
-                                marginLeft: "0.25rem",
-                                fontWeight: 800,
-                              }}
-                              onClick={() => handleRemoveAcceptedTag(t.conceptId)}
-                            >
-                              ×
-                            </button>
-                          ) : null}
+                          <button
+                            type="button"
+                            aria-label={`Remove accepted tag ${t.label}`}
+                            disabled={busy}
+                            style={{
+                              background: "transparent",
+                              border: 0,
+                              color: "inherit",
+                              cursor: "pointer",
+                              marginLeft: "0.25rem",
+                              fontWeight: 800,
+                            }}
+                            onClick={() => handleRemoveAcceptedTag(t.conceptId)}
+                          >
+                            ×
+                          </button>
                         </span>
                       ))
                     ) : (
                       <span className="badge badge-muted">None accepted yet</span>
                     )}
+                  </div>
+
+                  <div className="row-wrap">
+                    <span className="kv-key">Canonical Product ID:</span>
+                    {skuDetail.canonicalProductId ? (
+                      <span className="badge badge-inherited mono">{skuDetail.canonicalProductId}</span>
+                    ) : (
+                      <span className="badge badge-muted">None (unlinked)</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid-2" style={{ gap: "0.75rem", marginTop: "0.85rem" }}>
+                <div className="callout">
+                  <div className="row-wrap" style={{ marginBottom: "0.4rem" }}>
+                    <Tag size={13} color="#00ed64" aria-hidden="true" />
+                    <span className="kv-key">Add Ontology Tag (Manual Classification)</span>
+                  </div>
+                  <div className="row-wrap" style={{ flexWrap: "nowrap" }}>
+                    <select
+                      aria-label="Select concept to add"
+                      className="select"
+                      value={manualConceptId}
+                      onChange={(e) => setManualConceptId(e.target.value)}
+                      style={{ flex: 1 }}
+                    >
+                      <option value="">Choose concept…</option>
+                      {concepts
+                        .filter((c) => !(skuDetail.conceptIds || []).includes(c._id))
+                        .map((c) => (
+                          <option key={c._id} value={c._id}>
+                            {"— ".repeat(c.depth || 0)}
+                            {c.label} ({c._id})
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={busy || !manualConceptId}
+                      onClick={handleManualAddTag}
+                    >
+                      <Plus size={13} />
+                      Add Tag
+                    </button>
+                  </div>
+                </div>
+
+                <div className="callout">
+                  <div className="row-wrap" style={{ marginBottom: "0.4rem" }}>
+                    <Link2 size={13} color="#06b6d4" aria-hidden="true" />
+                    <span className="kv-key">Set Canonical Product ID</span>
+                  </div>
+                  <div className="row-wrap" style={{ flexWrap: "nowrap" }}>
+                    <input
+                      aria-label="Canonical Product ID"
+                      className="input mono"
+                      list="canonical-product-ids-list"
+                      placeholder="e.g. product:heineken-original-330ml-bottle"
+                      value={canonicalDraft}
+                      onChange={(e) => setCanonicalDraft(e.target.value)}
+                      style={{ flex: 1 }}
+                    />
+                    <datalist id="canonical-product-ids-list">
+                      {canonicalProductIds.map((id) => (
+                        <option key={id} value={id} />
+                      ))}
+                    </datalist>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={busy || canonicalDraft.trim() === (skuDetail.canonicalProductId || "")}
+                      onClick={() => handleSaveCanonicalId(canonicalDraft)}
+                    >
+                      Save ID
+                    </button>
+                    {skuDetail.canonicalProductId ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={busy}
+                        onClick={() => handleSaveCanonicalId(null)}
+                      >
+                        Clear
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -553,9 +909,16 @@ export function TagReviewPage({
                 </div>
                 <div className="row-wrap">
                   {(activeReview.candidatesSummary || []).map((c) => (
-                    <span key={c._id} className="badge badge-muted" title={c.breadcrumbLabels}>
+                    <button
+                      key={c._id}
+                      type="button"
+                      className="badge badge-muted"
+                      style={{ cursor: "pointer" }}
+                      title={`${c.breadcrumbLabels} — click to open in Ontology`}
+                      onClick={() => onOpenOntology?.(c._id)}
+                    >
                       {c.label} ({c._id})
-                    </span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -655,7 +1018,7 @@ export function TagReviewPage({
               {(activeReview.missingConceptProposals || []).length > 0 ? (
                 <div className="stack-sm" style={{ marginTop: "0.9rem" }}>
                   <div className="kv-key">
-                    Missing-Concept Proposals (Queued for Taxonomy Owner — Not Published)
+                    Missing-Concept Proposals (Promote to Ontology from Queue or Below)
                   </div>
                   {activeReview.missingConceptProposals.map((m) => (
                     <div key={m.proposalId} className="callout callout-warn">
@@ -664,12 +1027,39 @@ export function TagReviewPage({
                           Proposed Concept: {m.proposedLabel} (under{" "}
                           {conceptLabel(m.proposedParentId)} / {m.proposedParentId})
                         </strong>
-                        <span className="badge badge-proposed">STATUS: {m.status.toUpperCase()}</span>
+                        <span
+                          className={`badge ${
+                            m.status === "published" ? "badge-accepted" : "badge-proposed"
+                          }`}
+                        >
+                          STATUS: {m.status.toUpperCase()}
+                          {m.publishedConceptId ? ` (${m.publishedConceptId})` : ""}
+                        </span>
                       </div>
                       <div className="mono" style={{ fontSize: "0.74rem", marginTop: "0.3rem" }}>
                         Evidence — field: <strong>{m.evidence?.field}</strong> → "{m.evidence?.value}"
                       </div>
                       <p style={{ fontSize: "0.82rem", marginTop: "0.25rem" }}>{m.rationale}</p>
+                      {m.status === "queued" ? (
+                        <div style={{ marginTop: "0.45rem" }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={busy}
+                            onClick={() =>
+                              openPublishForm({
+                                reviewId: activeReview._id,
+                                skuId: activeReview.skuId,
+                                skuName: activeReview.inputSnapshot?.name || activeReview.skuId,
+                                ...m,
+                              })
+                            }
+                          >
+                            <Plus size={13} />
+                            Add to Ontology
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                 </div>

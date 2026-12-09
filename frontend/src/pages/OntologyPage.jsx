@@ -1,8 +1,16 @@
 import React, { useEffect, useState } from "react";
-import { ArrowRight, GitBranch, Network } from "lucide-react";
+import { ArrowRight, GitBranch, Network, Plus } from "lucide-react";
 import { api } from "../api/client.js";
 import { OntologyGraph } from "../components/OntologyGraph.jsx";
 import { QueryInspector } from "../components/QueryInspector.jsx";
+
+function slugify(text) {
+  return String(text || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
 
 function TreeNode({ node, selectedId, onSelect, expandedSet, onToggle }) {
   const hasChildren = (node.children || []).length > 0;
@@ -73,6 +81,7 @@ export function OntologyPage({
   includeLateral,
   onToggleLateral,
   onFilterCatalogByConcept,
+  onOntologyUpdated,
 }) {
   const [direction, setDirection] = useState("descendants");
   const [hops, setHops] = useState(6);
@@ -80,6 +89,30 @@ export function OntologyPage({
   const [expansion, setExpansion] = useState(null);
   const [loading, setLoading] = useState(false);
   const [expandedSet, setExpandedSet] = useState(() => new Set(["beverage", "food", "electronics", "experience", "alcohol", "seafood", "fatty-fish", "salmon", "performing-arts", "theater", "live-music"]));
+  const [missingQueue, setMissingQueue] = useState([]);
+  const [publishingItem, setPublishingItem] = useState(null);
+  const [publishForm, setPublishForm] = useState({
+    conceptId: "",
+    label: "",
+    parentId: "",
+    description: "",
+    synonyms: "",
+    attachToSku: true,
+  });
+  const [publishBusy, setPublishBusy] = useState(false);
+  const [publishMsg, setPublishMsg] = useState(null);
+  const [publishErr, setPublishErr] = useState(null);
+
+  const loadMissingQueue = () => {
+    api
+      .getTaggingState()
+      .then((res) => setMissingQueue(res.missingConceptQueue || []))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadMissingQueue();
+  }, []);
 
   useEffect(() => {
     if (!selectedConceptId) return;
@@ -120,34 +153,244 @@ export function OntologyPage({
     });
   };
 
+  const concepts = treeData?.concepts || [];
+  const conceptLabel = (id) => concepts.find((c) => c._id === id)?.label || id;
+
+  const openPublishForm = (item) => {
+    setPublishErr(null);
+    setPublishMsg(null);
+    setPublishingItem(item);
+    setPublishForm({
+      conceptId: slugify(item.proposedLabel),
+      label: item.proposedLabel || "",
+      parentId: item.proposedParentId || "",
+      description: item.rationale || "",
+      synonyms: "",
+      attachToSku: true,
+    });
+  };
+
+  const handlePublishMissingConcept = async (e) => {
+    e.preventDefault();
+    if (!publishingItem) return;
+    setPublishBusy(true);
+    setPublishErr(null);
+    setPublishMsg(null);
+    try {
+      const synonyms = publishForm.synonyms
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await api.publishMissingConcept(
+        publishingItem.reviewId,
+        publishingItem.proposalId,
+        {
+          conceptId: publishForm.conceptId,
+          label: publishForm.label,
+          parentId: publishForm.parentId || null,
+          description: publishForm.description,
+          synonyms,
+          attachToSku: publishForm.attachToSku,
+        },
+      );
+      setPublishingItem(null);
+      loadMissingQueue();
+      await onOntologyUpdated?.();
+      if (res.node?._id) {
+        onSelectConcept(res.node._id);
+      }
+      setPublishMsg(
+        `Added '${res.node.label}' (${res.node._id}) to the ontology${
+          res.sku ? ` and tagged ${res.sku.name}` : ""
+        }.`,
+      );
+    } catch (err) {
+      setPublishErr(err.message);
+    } finally {
+      setPublishBusy(false);
+    }
+  };
+
   return (
     <div className="stack-md">
       <div className="grid-ontology">
-        {/* Left: Collapsible Tree */}
-        <aside className="card card-accent-top" aria-label="Taxonomy hierarchy tree">
-          <div className="card-title">
-            <span className="row-wrap">
-              <GitBranch size={16} color="#00ed64" aria-hidden="true" />
-              <span>Single-Parent Taxonomy</span>
-            </span>
-            <span className="badge badge-muted">{treeData?.concepts?.length || 0} nodes</span>
-          </div>
-          <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
-            Roots have depth 0; max depth 6 edges. Depth &amp; breadcrumbs are computed dynamically from{" "}
-            <span className="mono">taxonomy_edges</span>.
-          </p>
+        {/* Left: Collapsible Tree + Missing-Concept Queue */}
+        <aside className="stack-md" aria-label="Taxonomy hierarchy tree">
+          <div className="card card-accent-top">
+            <div className="card-title">
+              <span className="row-wrap">
+                <GitBranch size={16} color="#00ed64" aria-hidden="true" />
+                <span>Single-Parent Taxonomy</span>
+              </span>
+              <span className="badge badge-muted">{treeData?.concepts?.length || 0} nodes</span>
+            </div>
+            <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+              Roots have depth 0; max depth 6 edges. Depth &amp; breadcrumbs are computed dynamically from{" "}
+              <span className="mono">taxonomy_edges</span>.
+            </p>
 
-          <div className="stack-sm" style={{ gap: "0.15rem", maxHeight: 620, overflowY: "auto" }}>
-            {(treeData?.roots || []).map((root) => (
-              <TreeNode
-                key={root._id}
-                node={root}
-                selectedId={selectedConceptId}
-                onSelect={onSelectConcept}
-                expandedSet={expandedSet}
-                onToggle={toggleNode}
-              />
-            ))}
+            <div className="stack-sm" style={{ gap: "0.15rem", maxHeight: 520, overflowY: "auto" }}>
+              {(treeData?.roots || []).map((root) => (
+                <TreeNode
+                  key={root._id}
+                  node={root}
+                  selectedId={selectedConceptId}
+                  onSelect={onSelectConcept}
+                  expandedSet={expandedSet}
+                  onToggle={toggleNode}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="card" aria-label="Missing-concept queue">
+            <div className="card-title">
+              <span>Missing-Concept Queue</span>
+              <span className="badge badge-proposed">{missingQueue.length} queued</span>
+            </div>
+            {publishMsg ? (
+              <div className="callout callout-ok" style={{ marginBottom: "0.5rem" }}>
+                {publishMsg}
+              </div>
+            ) : null}
+            {publishErr ? (
+              <div className="callout callout-err" style={{ marginBottom: "0.5rem" }}>
+                {publishErr}
+              </div>
+            ) : null}
+            {missingQueue.length === 0 ? (
+              <div className="callout">No missing concepts queued. Proposals from Tag Review appear here.</div>
+            ) : (
+              <div className="stack-sm">
+                {missingQueue.map((item) => {
+                  const isEditing =
+                    publishingItem?.reviewId === item.reviewId &&
+                    publishingItem?.proposalId === item.proposalId;
+                  return (
+                    <div key={`${item.reviewId}:${item.proposalId}`} className="callout callout-warn">
+                      <div className="row-wrap" style={{ justifyContent: "space-between" }}>
+                        <strong>{item.proposedLabel}</strong>
+                        <span className="badge badge-proposed">QUEUED</span>
+                      </div>
+                      <div className="mono" style={{ fontSize: "0.72rem", marginTop: "0.2rem" }}>
+                        Parent: {conceptLabel(item.proposedParentId)} ({item.proposedParentId})
+                      </div>
+                      <div style={{ fontSize: "0.72rem", marginTop: "0.2rem" }}>
+                        From {item.skuName} ({item.skuId})
+                      </div>
+                      {!isEditing ? (
+                        <div style={{ marginTop: "0.5rem" }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={publishBusy}
+                            onClick={() => openPublishForm(item)}
+                          >
+                            <Plus size={13} />
+                            Add to Ontology
+                          </button>
+                        </div>
+                      ) : (
+                        <form onSubmit={handlePublishMissingConcept} className="stack-sm" style={{ marginTop: "0.6rem" }}>
+                          <div className="field">
+                            <label htmlFor={`ont-pub-label-${item.proposalId}`}>Concept Label</label>
+                            <input
+                              id={`ont-pub-label-${item.proposalId}`}
+                              className="input"
+                              value={publishForm.label}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({
+                                  ...prev,
+                                  label: e.target.value,
+                                  conceptId: slugify(e.target.value),
+                                }))
+                              }
+                              required
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`ont-pub-id-${item.proposalId}`}>Concept ID (slug)</label>
+                            <input
+                              id={`ont-pub-id-${item.proposalId}`}
+                              className="input mono"
+                              value={publishForm.conceptId}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, conceptId: e.target.value }))
+                              }
+                              required
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`ont-pub-parent-${item.proposalId}`}>Parent Concept</label>
+                            <select
+                              id={`ont-pub-parent-${item.proposalId}`}
+                              className="select"
+                              value={publishForm.parentId}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, parentId: e.target.value }))
+                              }
+                            >
+                              <option value="">(Root concept — depth 0)</option>
+                              {concepts.map((c) => (
+                                <option key={c._id} value={c._id}>
+                                  {"— ".repeat(c.depth || 0)}
+                                  {c.label} ({c._id})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`ont-pub-desc-${item.proposalId}`}>Description</label>
+                            <input
+                              id={`ont-pub-desc-${item.proposalId}`}
+                              className="input"
+                              value={publishForm.description}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, description: e.target.value }))
+                              }
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`ont-pub-syn-${item.proposalId}`}>Synonyms (comma-separated)</label>
+                            <input
+                              id={`ont-pub-syn-${item.proposalId}`}
+                              className="input"
+                              value={publishForm.synonyms}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, synonyms: e.target.value }))
+                              }
+                            />
+                          </div>
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={publishForm.attachToSku}
+                              onChange={(e) =>
+                                setPublishForm((prev) => ({ ...prev, attachToSku: e.target.checked }))
+                              }
+                            />
+                            <span>Also tag {item.skuName}</span>
+                          </label>
+                          <div className="row-wrap">
+                            <button type="submit" className="btn btn-primary btn-sm" disabled={publishBusy}>
+                              Confirm &amp; Add Node
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={publishBusy}
+                              onClick={() => setPublishingItem(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </aside>
 

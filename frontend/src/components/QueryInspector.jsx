@@ -108,7 +108,8 @@ function getInspectorMongoCalls(inspector) {
   switch (inspector.operation) {
     case "querySkus": {
       const collection = inspector.collection || "merchant_skus";
-      const hasExpansion = Boolean(inspector.categoryExpansion?.pipeline);
+      const combinedWithLookup = Boolean(inspector.categoryExpansion?.combinedWithLookup);
+      const hasExpansion = Boolean(inspector.categoryExpansion?.pipeline) && !combinedWithLookup;
       if (hasExpansion) {
         const selectedId = inspector.categoryExpansion.selectedConceptId;
         const resolvedIds = inspector.consultedConceptIds || [];
@@ -121,14 +122,23 @@ function getInspectorMongoCalls(inspector) {
       }
 
       if (inspector.resultsPipeline) {
-        const stepLabel = hasExpansion ? "// 2. " : "// ";
-        const modeDesc =
-          inspector.mode === "semantic"
-            ? "Semantic vector search ($vectorSearch)"
-            : "Keyword search ($search) + structured filters";
-        calls.push(
-          `${stepLabel}${modeDesc}\ndb.${collection}.aggregate(${formatJson(inspector.resultsPipeline)})`,
-        );
+        const opts = typeof maxTimeMS === "number" ? `, ${formatJson({ maxTimeMS }, 0)}` : "";
+        if (combinedWithLookup) {
+          const selectedId = inspector.categoryExpansion.selectedConceptId;
+          calls.push(
+            `// Expand category descendants (${selectedId}, hops: ${inspector.categoryExpansion.hops}) + $lookup matching SKUs in one pipeline\n` +
+              `db.${collection}.aggregate(${formatJson(inspector.resultsPipeline)}${opts})`,
+          );
+        } else {
+          const stepLabel = hasExpansion ? "// 2. " : "// ";
+          const modeDesc =
+            inspector.mode === "semantic"
+              ? "Semantic vector search ($vectorSearch)"
+              : "Keyword search ($search) + structured filters";
+          calls.push(
+            `${stepLabel}${modeDesc}\ndb.${collection}.aggregate(${formatJson(inspector.resultsPipeline)}${opts})`,
+          );
+        }
       } else {
         const varToken = "__CONCEPT_IDS_VAR__";
         const filter = hasExpansion
@@ -147,7 +157,8 @@ function getInspectorMongoCalls(inspector) {
 
     case "querySkuFacets": {
       const collection = inspector.collection || "merchant_skus";
-      const hasExpansion = Boolean(inspector.categoryExpansion?.pipeline);
+      const combinedWithLookup = Boolean(inspector.categoryExpansion?.combinedWithLookup);
+      const hasExpansion = Boolean(inspector.categoryExpansion?.pipeline) && !combinedWithLookup;
       if (hasExpansion) {
         const selectedId = inspector.categoryExpansion.selectedConceptId;
         calls.push(
@@ -156,10 +167,14 @@ function getInspectorMongoCalls(inspector) {
         );
       }
       if (inspector.facetPipeline) {
+        const opts = typeof maxTimeMS === "number" ? `, ${formatJson({ maxTimeMS }, 0)}` : "";
         const prefix = hasExpansion ? "// 2. " : "// ";
+        const label = combinedWithLookup
+          ? "Expand category descendants + disjunctive facet counts ($graphLookup + $lookup + $facet)"
+          : "Disjunctive facet counts ($facet — each facet excludes its own filter)";
         calls.push(
-          `${prefix}Disjunctive facet counts ($facet — each facet excludes its own filter)\n` +
-            `db.${collection}.aggregate(${formatJson(inspector.facetPipeline)})`,
+          `${prefix}${label}\n` +
+            `db.${collection}.aggregate(${formatJson(inspector.facetPipeline)}${opts})`,
         );
       } else if (inspector.resultsPipeline) {
         calls.push(

@@ -5,8 +5,10 @@ import { REPLAY_SUGGESTIONS } from "../seed/replayFixtures.js";
 import { buildLiveLlmRequest, callLiveLlm } from "./llmAdapter.js";
 import {
   buildAncestorChain,
+  createConceptNode,
   expandConcept,
   resolveBreadcrumbsForConceptIds,
+  slugifyConceptId,
 } from "./taxonomyService.js";
 
 const MAX_CANDIDATES = 10;
@@ -448,12 +450,23 @@ export async function createTaggingSuggestion(
   });
 
   const now = new Date().toISOString();
+  const shouldAutoTag =
+    normalizedMode === "live" &&
+    validated.uncertainty === "low" &&
+    validated.suggestions.length > 0 &&
+    !validated.abstainedReason &&
+    validated.missingConceptProposals.length === 0;
+
+  const finalSuggestions = shouldAutoTag
+    ? validated.suggestions.map((s) => ({ ...s, decision: "accepted" }))
+    : validated.suggestions;
+
   const reviewDoc = {
     _id: `review:${sku._id}:${Date.now()}`,
     skuId: sku._id,
     taxonomyVersion,
     mode: normalizedMode,
-    status: "pending",
+    status: shouldAutoTag ? "reviewed" : "pending",
     inputSnapshot,
     candidateIds,
     candidatesSummary: candidates.map((c) => ({
@@ -462,21 +475,44 @@ export async function createTaggingSuggestion(
       breadcrumbLabels: c.breadcrumbLabels,
     })),
     modelInfo,
-    suggestions: validated.suggestions,
+    suggestions: finalSuggestions,
     uncertainty: validated.uncertainty,
     abstainedReason: validated.abstainedReason,
     missingConceptProposals: validated.missingConceptProposals,
-    reviewerIdentity: null,
-    reviewedAt: null,
+    reviewerIdentity: shouldAutoTag ? "llm-auto-tag" : null,
+    reviewedAt: shouldAutoTag ? now : null,
     createdAt: now,
     updatedAt: now,
   };
 
   await db.collection("tagging_reviews").insertOne(reviewDoc);
 
+  let resultingSku = sku;
+  if (shouldAutoTag) {
+    const nextConceptIds = [
+      ...new Set([...(sku.conceptIds || []), ...finalSuggestions.map((s) => s.conceptId)]),
+    ];
+    const nextCanonicalProductId =
+      sku.canonicalProductId || (sku.name ? `product:${slugifyConceptId(sku.name)}` : null);
+    await db.collection("merchant_skus").updateOne(
+      { _id: sku._id },
+      {
+        $set: {
+          conceptIds: nextConceptIds,
+          canonicalProductId: nextCanonicalProductId,
+          tagStatus: "accepted",
+          updatedAt: now,
+        },
+      },
+    );
+    resultingSku =
+      (await db.collection("merchant_skus").findOne({ _id: sku._id, taxonomyVersion })) || sku;
+  }
+
   return {
     review: reviewDoc,
-    sku,
+    sku: resultingSku,
+    autoTagged: shouldAutoTag,
     inspector: sanitizeInspector({
       operation: "createTaggingSuggestion",
       mode: normalizedMode,
@@ -502,7 +538,7 @@ export async function createTaggingSuggestion(
         })),
       },
       llmCall,
-      authoritativeSkuTagsModified: false,
+      authoritativeSkuTagsModified: shouldAutoTag,
       elapsedMs: Number((performance.now() - started).toFixed(2)),
     }),
   };
@@ -642,6 +678,7 @@ export async function listTaggingState(db, taxonomyVersion) {
   const missingConceptQueue = [];
   for (const r of reviews) {
     for (const m of r.missingConceptProposals || []) {
+      if (m.status !== "queued") continue;
       missingConceptQueue.push({
         reviewId: r._id,
         skuId: r.skuId,
@@ -663,6 +700,148 @@ export async function listTaggingState(db, taxonomyVersion) {
         { collection: "tagging_reviews", filter: reviewsFilter, sort: { createdAt: -1 }, limit: 50 },
         { collection: "merchant_skus", filter: queueFilter, sort: { _id: 1 } },
       ],
+      elapsedMs: Number((performance.now() - started).toFixed(2)),
+    }),
+  };
+}
+
+export async function publishMissingConcept(
+  db,
+  client,
+  {
+    reviewId,
+    proposalId,
+    conceptId,
+    label,
+    parentId,
+    description,
+    synonyms = [],
+    attachToSku = true,
+    reviewerIdentity,
+    taxonomyVersion,
+  },
+) {
+  const cfg = getConfig();
+  const actor = reviewerIdentity || cfg.reviewerIdentity;
+  const started = performance.now();
+
+  let createdNode = null;
+  let createdEdge = null;
+  let updatedReview = null;
+  let updatedSku = null;
+
+  const session = client.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const review = await db
+        .collection("tagging_reviews")
+        .findOne({ _id: reviewId, taxonomyVersion }, { session });
+      if (!review) {
+        const err = new Error(`Tagging review '${reviewId}' not found.`);
+        err.status = 404;
+        throw err;
+      }
+
+      const proposals = review.missingConceptProposals || [];
+      const proposal = proposals.find((p) => p.proposalId === proposalId);
+      if (!proposal) {
+        const err = new Error(`Missing-concept proposal '${proposalId}' not found on review '${reviewId}'.`);
+        err.status = 404;
+        throw err;
+      }
+      if (proposal.status === "published") {
+        const err = new Error(`Missing-concept proposal '${proposalId}' has already been published.`);
+        err.status = 409;
+        throw err;
+      }
+
+      const resolvedLabel = String(label || proposal.proposedLabel || "").trim();
+      const resolvedParentId = parentId !== undefined ? parentId : proposal.proposedParentId;
+      const resolvedDescription =
+        String(description || "").trim() ||
+        proposal.rationale ||
+        `${resolvedLabel} concept promoted from missing-concept queue.`;
+
+      const created = await createConceptNode(db, {
+        conceptId: conceptId || resolvedLabel,
+        label: resolvedLabel,
+        parentId: resolvedParentId || null,
+        description: resolvedDescription,
+        synonyms,
+        taxonomyVersion,
+        session,
+      });
+      createdNode = created.node;
+      createdEdge = created.edge;
+
+      const now = new Date().toISOString();
+      const nextProposals = proposals.map((p) =>
+        p.proposalId === proposalId
+          ? {
+              ...p,
+              status: "published",
+              publishedConceptId: createdNode._id,
+              publishedAt: now,
+              publishedBy: actor,
+            }
+          : p,
+      );
+
+      await db.collection("tagging_reviews").updateOne(
+        { _id: review._id },
+        {
+          $set: {
+            missingConceptProposals: nextProposals,
+            updatedAt: now,
+          },
+        },
+        { session },
+      );
+
+      if (attachToSku && review.skuId) {
+        const sku = await db
+          .collection("merchant_skus")
+          .findOne({ _id: review.skuId, taxonomyVersion }, { session });
+        if (sku) {
+          const nextConceptIds = [...new Set([...(sku.conceptIds || []), createdNode._id])];
+          await db.collection("merchant_skus").updateOne(
+            { _id: sku._id },
+            {
+              $set: {
+                conceptIds: nextConceptIds,
+                tagStatus: "accepted",
+                updatedAt: now,
+              },
+            },
+            { session },
+          );
+          updatedSku = await db
+            .collection("merchant_skus")
+            .findOne({ _id: sku._id }, { session });
+        }
+      }
+
+      updatedReview = await db
+        .collection("tagging_reviews")
+        .findOne({ _id: review._id }, { session });
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  return {
+    node: createdNode,
+    edge: createdEdge,
+    review: updatedReview,
+    sku: updatedSku,
+    inspector: sanitizeInspector({
+      operation: "publishMissingConcept",
+      transaction: true,
+      reviewId,
+      proposalId,
+      createdNodeId: createdNode?._id,
+      createdEdgeId: createdEdge?._id || null,
+      attachedToSkuId: updatedSku?._id || null,
       elapsedMs: Number((performance.now() - started).toFixed(2)),
     }),
   };

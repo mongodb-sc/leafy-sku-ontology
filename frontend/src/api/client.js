@@ -25,6 +25,11 @@ export const api = {
     return request(`/api/skus?${qs.toString()}`);
   },
   getSku: (id) => request(`/api/skus/${encodeURIComponent(id)}`),
+  updateSkuClassification: (id, { addConceptIds, removeConceptIds, canonicalProductId } = {}) =>
+    request(`/api/skus/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ addConceptIds, removeConceptIds, canonicalProductId }),
+    }),
   getTaxonomyTree: () => request("/api/taxonomy/tree"),
   getConceptDetail: (id) => request(`/api/taxonomy/${encodeURIComponent(id)}`),
   expandConcept: (id, { direction = "descendants", hops = 6, includeLateral = true } = {}) =>
@@ -45,4 +50,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ decisions, removeConceptIds }),
     }),
+  publishMissingConcept: (
+    reviewId,
+    proposalId,
+    { conceptId, label, parentId, description, synonyms, attachToSku = true } = {},
+  ) =>
+    request(
+      `/api/tagging/${encodeURIComponent(reviewId)}/missing-concepts/${encodeURIComponent(proposalId)}/publish`,
+      {
+        method: "POST",
+        body: JSON.stringify({ conceptId, label, parentId, description, synonyms, attachToSku }),
+      },
+    ),
 };

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { getConfig } from "../config.js";
 import { getDb } from "../db/client.js";
-import { getCatalogMeta, getSkuById, querySkus } from "../services/skuService.js";
+import { getCatalogMeta, getSkuById, querySkus, updateSkuClassification } from "../services/skuService.js";
 
 const router = Router();
 
@@ -77,6 +77,26 @@ router.get("/:id", async (req, res, next) => {
     if (!result) {
       return res.status(404).json({ error: `SKU '${id}' not found.` });
     }
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch("/:id", async (req, res, next) => {
+  try {
+    const db = getDb();
+    const { taxonomyVersion } = getConfig();
+    const id = decodeURIComponent(req.params.id);
+    const { addConceptIds, removeConceptIds, canonicalProductId } = req.body || {};
+
+    const result = await updateSkuClassification(db, {
+      skuId: id,
+      addConceptIds,
+      removeConceptIds,
+      canonicalProductId,
+      taxonomyVersion,
+    });
     res.json(result);
   } catch (err) {
     next(err);

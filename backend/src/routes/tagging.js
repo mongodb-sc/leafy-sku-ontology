@@ -5,6 +5,7 @@ import {
   applyReviewDecision,
   createTaggingSuggestion,
   listTaggingState,
+  publishMissingConcept,
 } from "../services/taggingService.js";
 import { isAllowedLiveModel, listLiveModels } from "../services/modelService.js";
 
@@ -85,6 +86,33 @@ router.post("/:reviewId/decision", async (req, res, next) => {
       taxonomyVersion,
     });
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/:reviewId/missing-concepts/:proposalId/publish", async (req, res, next) => {
+  try {
+    const db = getDb();
+    const client = getClient();
+    const { taxonomyVersion, reviewerIdentity } = getConfig();
+    const reviewId = decodeURIComponent(req.params.reviewId);
+    const proposalId = decodeURIComponent(req.params.proposalId);
+    const { conceptId, label, parentId, description, synonyms, attachToSku = true } = req.body || {};
+
+    const result = await publishMissingConcept(db, client, {
+      reviewId,
+      proposalId,
+      conceptId,
+      label,
+      parentId,
+      description,
+      synonyms,
+      attachToSku: Boolean(attachToSku),
+      reviewerIdentity,
+      taxonomyVersion,
+    });
+    res.status(201).json(result);
   } catch (err) {
     next(err);
   }

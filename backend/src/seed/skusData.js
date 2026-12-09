@@ -717,11 +717,39 @@ function getVerticalKey(merchantType) {
   return "experiences";
 }
 
+function slugifyCanonical(text) {
+  return String(text || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export function buildAllSeedSkus() {
+  let extraUntaggedCount = 0;
+  const assignCanonical = (s) => {
+    if (s.tagStatus !== "accepted") return s;
+    if (s.canonicalProductId) return s;
+    return { ...s, canonicalProductId: `product:${slugifyCanonical(s.name)}` };
+  };
+
   if (GENERATED_SKUS.length > 0) {
-    return [...CORE_FIXTURES, ...GENERATED_SKUS];
+    const protectedConcepts = new Set(["alcohol", "beer", "wine", "red-wine", "salmon", "tuna"]);
+    const generated = GENERATED_SKUS.map((s) => {
+      if (
+        extraUntaggedCount < 8 &&
+        s.tagStatus === "accepted" &&
+        !s.canonicalProductId &&
+        !(s.conceptIds || []).some((c) => protectedConcepts.has(c))
+      ) {
+        extraUntaggedCount += 1;
+        return { ...s, conceptIds: [], tagStatus: "untagged", canonicalProductId: null };
+      }
+      return assignCanonical(s);
+    });
+    return [...CORE_FIXTURES.map(assignCanonical), ...generated];
   }
-  const skus = [...CORE_FIXTURES];
+  const skus = [...CORE_FIXTURES.map(assignCanonical)];
   const perMerchantCounts = new Map();
   for (const s of skus) {
     perMerchantCounts.set(s.merchantId, (perMerchantCounts.get(s.merchantId) || 0) + 1);
@@ -740,6 +768,16 @@ export function buildAllSeedSkus() {
       const existingId = `sku:${merchantId}:${sourceSkuId}`;
       if (!skus.some((s) => s._id === existingId)) {
         const variantNote = round > 1 ? ` (Batch ${round})` : "";
+        const leaveUntagged =
+          extraUntaggedCount < 8 &&
+          round >= 2 &&
+          !t.conceptIds.includes("alcohol") &&
+          !t.conceptIds.includes("beer") &&
+          !t.conceptIds.includes("wine") &&
+          !t.conceptIds.includes("red-wine") &&
+          !t.conceptIds.includes("salmon") &&
+          !t.conceptIds.includes("tuna");
+        if (leaveUntagged) extraUntaggedCount += 1;
         skus.push(
           makeSku({
             merchantId,
@@ -750,8 +788,8 @@ export function buildAllSeedSkus() {
             imageLinks: [t.img],
             attributes: { ...t.attrs },
             sourceMetadata: { posCategory: getVerticalKey(merchant.merchantType).toUpperCase(), catalogBatch: round },
-            conceptIds: [...t.conceptIds],
-            tagStatus: "accepted",
+            conceptIds: leaveUntagged ? [] : [...t.conceptIds],
+            tagStatus: leaveUntagged ? "untagged" : "accepted",
           }),
         );
         perMerchantCounts.set(merchantId, (perMerchantCounts.get(merchantId) || 0) + 1);

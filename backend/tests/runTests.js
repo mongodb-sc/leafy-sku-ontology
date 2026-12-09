@@ -710,3 +710,75 @@ describe("Index & Explain Plan Verification", () => {
     assert.ok(edgeStages.includes("IXSCAN"), `Expected IXSCAN on taxonomy_edges, got ${edgeStages.join(",")}`);
   });
 });
+
+describe("Missing-Concept Publishing & Manual SKU Classification", () => {
+  test("publishes a queued missing-concept proposal into taxonomy_nodes and taxonomy_edges", async () => {
+    const suggest = await api("/api/tagging/suggest", {
+      method: "POST",
+      body: JSON.stringify({ skuId: "sku:m10:WINE-MAL-750", mode: "replay" }),
+    });
+    assert.equal(suggest.status, 201);
+    const reviewId = suggest.body.review._id;
+    const proposal = suggest.body.review.missingConceptProposals[0];
+    assert.ok(proposal, "Expected a missing-concept proposal for Malbec");
+
+    const pub = await api(
+      `/api/tagging/${encodeURIComponent(reviewId)}/missing-concepts/${encodeURIComponent(proposal.proposalId)}/publish`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          conceptId: "malbec",
+          label: "Malbec",
+          parentId: proposal.proposedParentId,
+          description: "Full-bodied Malbec red wine varietal.",
+          synonyms: ["argentine malbec"],
+          attachToSku: true,
+        }),
+      },
+    );
+    assert.equal(pub.status, 201, JSON.stringify(pub.body));
+    assert.equal(pub.body.node._id, "malbec");
+    assert.equal(pub.body.edge.sourceID, proposal.proposedParentId);
+    assert.equal(pub.body.edge.targetID, "malbec");
+    assert.ok(pub.body.sku.conceptIds.includes("malbec"));
+
+    // Verify it is now in the taxonomy tree and removed from the pending queue
+    const detail = await api("/api/taxonomy/malbec");
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.concept.label, "Malbec");
+
+    const state = await api("/api/tagging");
+    assert.equal(state.status, 200);
+    const stillQueued = state.body.missingConceptQueue.some(
+      (q) => q.reviewId === reviewId && q.proposalId === proposal.proposalId,
+    );
+    assert.equal(stillQueued, false);
+  });
+
+  test("manually adds tags and canonicalProductId to an unclassified SKU via PATCH /api/skus/:id", async () => {
+    const skuId = "sku:m02:HS-001";
+    const patch = await api(`/api/skus/${encodeURIComponent(skuId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        addConceptIds: ["food"],
+        canonicalProductId: "product:house-special-entree",
+      }),
+    });
+    assert.equal(patch.status, 200);
+    assert.ok(patch.body.sku.conceptIds.includes("food"));
+    assert.equal(patch.body.sku.tagStatus, "accepted");
+    assert.equal(patch.body.sku.canonicalProductId, "product:house-special-entree");
+
+    // Clear canonicalProductId and remove tag
+    const clear = await api(`/api/skus/${encodeURIComponent(skuId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        removeConceptIds: ["food"],
+        canonicalProductId: null,
+      }),
+    });
+    assert.equal(clear.status, 200);
+    assert.equal(clear.body.sku.conceptIds.length, 0);
+    assert.equal(clear.body.sku.canonicalProductId, null);
+  });
+});

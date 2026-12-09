@@ -261,6 +261,7 @@ export default function App() {
             onSelectConcept={setSelectedConceptId}
             includeLateral={includeLateral}
             onToggleLateral={setIncludeLateral}
+            onOntologyUpdated={loadBootstrap}
             onFilterCatalogByConcept={(conceptId) => {
               setFilters({
                 ...DEFAULT_FILTERS,
@@ -277,9 +278,14 @@ export default function App() {
         {page === "tagging" ? (
           <TagReviewPage
             concepts={concepts}
+            canonicalProductIds={meta?.canonicalProductIds || []}
             selectedSkuId={selectedReviewSkuId}
             onSelectSkuId={setSelectedReviewSkuId}
             onSkuUpdated={loadBootstrap}
+            onOpenOntology={(conceptId) => {
+              setSelectedConceptId(conceptId);
+              setPage("ontology");
+            }}
           />
         ) : null}
 
