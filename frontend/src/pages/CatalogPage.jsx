@@ -1,30 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
-import { ArrowRight, CheckCircle2, Code2, GitBranch, Layers, RotateCcw, Search } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { ArrowRight, CheckCircle2, GitBranch, Layers, RotateCcw, Search } from "lucide-react";
 import { api } from "../api/client.js";
-import { QueryInspector } from "../components/QueryInspector.jsx";
+import { QueryTimeTrigger } from "../components/QueryInspector.jsx";
 import { SkuImage } from "../components/SkuImage.jsx";
-
-function InspectButton({ onClick, title, label = "MQL" }) {
-  return (
-    <button
-      type="button"
-      className="btn btn-sm"
-      title={title}
-      aria-label={title}
-      onClick={onClick}
-      style={{
-        padding: "0.18rem 0.42rem",
-        fontSize: "0.7rem",
-        gap: "0.25rem",
-        display: "inline-flex",
-        alignItems: "center",
-      }}
-    >
-      <Code2 size={12} aria-hidden="true" />
-      {label ? <span>{label}</span> : null}
-    </button>
-  );
-}
 
 const MODE_LABELS = {
   browse: "browse",
@@ -72,25 +50,23 @@ export function CatalogPage({
   const [selectedSkuId, setSelectedSkuId] = useState(null);
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [skuDetailInspector, setSkuDetailInspector] = useState(null);
-  const [activeInspector, setActiveInspector] = useState(null);
-  const [inspectorTitle, setInspectorTitle] = useState(
-    "Catalog Query Inspector (Sanitized MQL + $graphLookup + Evidence Paths)",
-  );
-  const [requestedTab, setRequestedTab] = useState(null);
-  const [tabRequestKey, setTabRequestKey] = useState(0);
-  const inspectorRef = useRef(null);
   const [cursorHistory, setCursorHistory] = useState([]);
 
-  const openInspector = (payload, title) => {
-    if (!payload) return;
-    setActiveInspector(payload);
-    if (title) setInspectorTitle(title);
-    setRequestedTab("mql");
-    setTabRequestKey((k) => k + 1);
-    requestAnimationFrame(() => {
-      inspectorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-  };
+  const facetInspector = useMemo(
+    () =>
+      data?.inspector
+        ? {
+            ...data.inspector,
+            operation: "querySkuFacets",
+            explain: data.inspector.facetExplain || null,
+            executionTimeMillis:
+              typeof data.inspector.facetExplain?.executionTimeMillis === "number"
+                ? data.inspector.facetExplain.executionTimeMillis
+                : data.inspector.executionTimeMillis,
+          }
+        : null,
+    [data?.inspector],
+  );
 
   useEffect(() => {
     let active = true;
@@ -118,10 +94,6 @@ export function CatalogPage({
       .then((res) => {
         if (!active) return;
         setData(res);
-        if (res.inspector) {
-          setActiveInspector(res.inspector);
-          setInspectorTitle("Catalog Query Inspector (Sanitized MQL + $graphLookup + Evidence Paths)");
-        }
         const firstId = res.items?.[0]?._id || null;
         setSelectedSkuId((prev) =>
           prev && res.items?.some((item) => item._id === prev) ? prev : firstId,
@@ -215,17 +187,12 @@ export function CatalogPage({
             <span>Merchant SKU Catalog</span>
           </span>
           <div className="row-wrap">
-            {data?.inspector ? (
-              <InspectButton
-                title="Inspect Facet & Expansion MQL"
-                onClick={() =>
-                  openInspector(
-                    { ...data.inspector, operation: "querySkuFacets" },
-                    "Facet & Category Expansion MQL",
-                  )
-                }
-              />
-            ) : null}
+            <QueryTimeTrigger
+              inspector={facetInspector}
+              title="Facet & Category Expansion MQL"
+              label="Facets"
+              triggerId="catalog-facets"
+            />
             <button type="button" className="btn btn-sm" onClick={clearFilters}>
               <RotateCcw size={13} />
               Reset Filters
@@ -495,9 +462,6 @@ export function CatalogPage({
                   <span className="badge badge-accepted">
                     {data.returnedCount} of {data.totalCount} total
                   </span>
-                  {data.inspector?.elapsedMs !== undefined ? (
-                    <span className="badge badge-muted">{data.inspector.elapsedMs} ms</span>
-                  ) : null}
                   {data.truncated ? (
                     <span className="badge badge-proposed">PARTIAL / TRUNCATED</span>
                   ) : null}
@@ -506,17 +470,11 @@ export function CatalogPage({
             </span>
 
             <div className="row-wrap">
-              {data?.inspector ? (
-                <InspectButton
-                  title="Inspect Matching SKUs MQL"
-                  onClick={() =>
-                    openInspector(
-                      data.inspector,
-                      "Matching Merchant SKUs MQL",
-                    )
-                  }
-                />
-              ) : null}
+              <QueryTimeTrigger
+                inspector={data?.inspector}
+                title="Matching Merchant SKUs MQL"
+                triggerId="catalog-results"
+              />
               <button
                 type="button"
                 className="btn btn-sm"
@@ -631,14 +589,11 @@ export function CatalogPage({
               <span>Merchant SKU Detail</span>
             </span>
             <div className="row-wrap">
-              {skuDetailInspector ? (
-                <InspectButton
-                  title="Inspect SKU Detail MQL"
-                  onClick={() =>
-                    openInspector(skuDetailInspector, `Merchant SKU Detail MQL (${activeSku?._id || ""})`)
-                  }
-                />
-              ) : null}
+              <QueryTimeTrigger
+                inspector={skuDetailInspector}
+                title={`Merchant SKU Detail MQL (${activeSku?._id || ""})`}
+                triggerId="catalog-sku-detail"
+              />
               {activeSku ? <span className="badge badge-muted">{activeSku._id}</span> : null}
             </div>
           </div>
@@ -812,14 +767,6 @@ export function CatalogPage({
           )}
         </aside>
       </div>
-
-      <QueryInspector
-        inspector={activeInspector || data?.inspector}
-        title={inspectorTitle}
-        containerRef={inspectorRef}
-        requestedTab={requestedTab}
-        tabRequestKey={tabRequestKey}
-      />
     </div>
   );
 }

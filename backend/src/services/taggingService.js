@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getConfig } from "../config.js";
 import { sanitizeInspector } from "../db/client.js";
+import { explainFind } from "../db/explain.js";
 import { REPLAY_SUGGESTIONS } from "../seed/replayFixtures.js";
 import { buildLiveLlmRequest, callLiveLlm } from "./llmAdapter.js";
 import {
@@ -670,9 +671,13 @@ export async function listTaggingState(db, taxonomyVersion) {
       { _id: { $in: ["sku:m05:MAC-01", "sku:m05:CAV-01", "sku:m10:WINE-MAL-750", "sku:m02:HS-001"] } },
     ],
   };
-  const [reviews, queueSkus] = await Promise.all([
+  const [reviews, queueSkus, explain] = await Promise.all([
     db.collection("tagging_reviews").find(reviewsFilter).sort({ createdAt: -1 }).limit(50).toArray(),
     db.collection("merchant_skus").find(queueFilter).sort({ _id: 1 }).toArray(),
+    explainFind(db, "merchant_skus", queueFilter, {
+      sort: { _id: 1 },
+      maxTimeMS: DB_TIME_LIMIT_MS,
+    }),
   ]);
 
   const missingConceptQueue = [];
@@ -701,6 +706,8 @@ export async function listTaggingState(db, taxonomyVersion) {
         { collection: "merchant_skus", filter: queueFilter, sort: { _id: 1 } },
       ],
       elapsedMs: Number((performance.now() - started).toFixed(2)),
+      executionTimeMillis: explain?.executionTimeMillis ?? null,
+      explain,
     }),
   };
 }

@@ -1,5 +1,20 @@
-import React, { useEffect, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, Terminal } from "lucide-react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import {
+  ArrowUp,
+  ArrowUpDown,
+  Braces,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Copy,
+  FileSearch,
+  FileText,
+  GitBranch,
+  KeyRound,
+  Terminal,
+  X,
+} from "lucide-react";
 
 function CopyableMqlBlock({ code }) {
   const [copied, setCopied] = useState(false);
@@ -295,242 +310,632 @@ function getPreLlmQueries(preLlm) {
   return lines;
 }
 
-export function QueryInspector({
+function getServerTimeMs(inspector) {
+  if (!inspector || typeof inspector !== "object") return null;
+  if (typeof inspector.executionTimeMillis === "number") {
+    return { value: inspector.executionTimeMillis, source: "server" };
+  }
+  if (typeof inspector.dbTimeMs === "number") {
+    return { value: inspector.dbTimeMs, source: "driver" };
+  }
+  return null;
+}
+
+function ExplainStageCard({ stage }) {
+  const [expanded, setExpanded] = useState(false);
+  const hasDetails = stage.details && Object.keys(stage.details).length > 0;
+  const timeVal =
+    typeof stage.executionTimeMillisEstimate === "number"
+      ? `${stage.executionTimeMillisEstimate}`
+      : "0";
+
+  return (
+    <div className="explain-stage-card">
+      <div className="explain-stage-top">
+        <button
+          type="button"
+          className="explain-stage-toggle"
+          onClick={() => hasDetails && setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          disabled={!hasDetails}
+        >
+          {hasDetails ? (
+            expanded ? (
+              <ChevronDown size={14} aria-hidden="true" />
+            ) : (
+              <ChevronRight size={14} aria-hidden="true" />
+            )
+          ) : null}
+          <span className="explain-stage-name">{stage.stage}</span>
+        </button>
+
+        <div className="explain-stage-dial" title="Stage execution time estimate (ms)">
+          <span className="explain-dial-val">{timeVal}</span>
+          <span className="explain-dial-unit">ms</span>
+        </div>
+      </div>
+
+      <div className="explain-stage-metrics">
+        {typeof stage.nReturned === "number" ? (
+          <span className="explain-metric-inline">
+            <span>Returned</span>
+            <span className="explain-returned-pill">{stage.nReturned}</span>
+          </span>
+        ) : null}
+        <span className="explain-metric-inline" style={{ color: "var(--text-muted)" }}>
+          Execution Time
+        </span>
+      </div>
+
+      {stage.indexName ? (
+        <div className="explain-stage-index-meta">
+          <div>
+            Index Name: <strong>{stage.indexName}</strong>
+          </div>
+          {typeof stage.isMultiKey === "boolean" ? (
+            <div>
+              Multi Key Index: <strong>{stage.isMultiKey ? "yes" : "no"}</strong>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {expanded && hasDetails ? (
+        <pre className="explain-stage-details">{formatJson(stage.details)}</pre>
+      ) : null}
+    </div>
+  );
+}
+
+function ExplainPlanView({ explain }) {
+  const [viewMode, setViewMode] = useState("visual");
+
+  if (!explain) return null;
+  const { summary, stages = [], raw } = explain;
+  const indexesUsed = summary?.indexesUsed || [];
+
+  return (
+    <div className="stack-sm">
+      <div className="row-wrap" style={{ justifyContent: "space-between" }}>
+        <div className="mode-toggle" role="tablist" aria-label="Explain plan view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "visual"}
+            className={`mode-btn ${viewMode === "visual" ? "active" : ""}`}
+            onClick={() => setViewMode("visual")}
+          >
+            <span className="row-wrap" style={{ gap: "0.3rem" }}>
+              <GitBranch size={12} aria-hidden="true" />
+              Visual Tree
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "raw"}
+            className={`mode-btn ${viewMode === "raw" ? "active" : ""}`}
+            onClick={() => setViewMode("raw")}
+          >
+            <span className="row-wrap" style={{ gap: "0.3rem" }}>
+              <Braces size={12} aria-hidden="true" />
+              Raw Output
+            </span>
+          </button>
+        </div>
+        <span className="mono" style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
+          MongoDB executionStats
+        </span>
+      </div>
+
+      {viewMode === "raw" ? (
+        <CopyableMqlBlock code={formatJson(raw)} />
+      ) : (
+        <div className="explain-grid">
+          {/* Visual Stage Tree (Compass top-down: root stage at top, leaf IXSCAN at bottom, arrows pointing up) */}
+          <div className="explain-tree-col">
+            {stages.length === 0 ? (
+              <div className="callout">No execution stages returned for this operation.</div>
+            ) : (
+              stages.map((stage, idx) => (
+                <React.Fragment key={`${stage.stage}-${idx}`}>
+                  {idx > 0 ? (
+                    <div className="explain-arrow" aria-hidden="true">
+                      <ArrowUp size={15} />
+                    </div>
+                  ) : null}
+                  <ExplainStageCard stage={stage} />
+                </React.Fragment>
+              ))
+            )}
+          </div>
+
+          {/* Query Performance Summary Card */}
+          {summary ? (
+            <div className="explain-summary-card">
+              <div className="explain-summary-title">Query Performance Summary</div>
+
+              <div className="explain-summary-list">
+                <div className="explain-summary-row">
+                  <FileText size={14} className="explain-summary-icon" aria-hidden="true" />
+                  <span>
+                    <strong className="explain-summary-val">{summary.nReturned}</strong> documents returned
+                  </span>
+                </div>
+                <div className="explain-summary-row">
+                  <FileSearch size={14} className="explain-summary-icon" aria-hidden="true" />
+                  <span>
+                    <strong className="explain-summary-val">{summary.totalDocsExamined}</strong> documents examined
+                  </span>
+                </div>
+                <div className="explain-summary-row">
+                  <Clock size={14} className="explain-summary-icon" aria-hidden="true" />
+                  <span>
+                    <strong className="explain-summary-val">{summary.executionTimeMillis} ms</strong> execution time
+                  </span>
+                </div>
+                <div className="explain-summary-row">
+                  <ArrowUpDown size={14} className="explain-summary-icon" aria-hidden="true" />
+                  <span style={{ color: summary.inMemorySort ? "var(--amber)" : undefined }}>
+                    {summary.inMemorySort ? "Is sorted in memory" : "Is not sorted in memory"}
+                  </span>
+                </div>
+                <div className="explain-summary-row">
+                  <KeyRound size={14} className="explain-summary-icon" aria-hidden="true" />
+                  <span>
+                    <strong className="explain-summary-val">{summary.totalKeysExamined}</strong> index keys examined
+                  </span>
+                </div>
+              </div>
+
+              <div className="explain-index-section">
+                <div className="explain-index-heading">
+                  {indexesUsed.length > 0
+                    ? "Query used the following index:"
+                    : "No index used (collection scan):"}
+                </div>
+                {indexesUsed.length > 0 ? (
+                  <div className="stack-sm" style={{ gap: "0.45rem" }}>
+                    {indexesUsed.map((ix) => (
+                      <div key={ix.name} className="stack-sm" style={{ gap: "0.3rem" }}>
+                        <div className="mono" style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
+                          {ix.name}
+                        </div>
+                        <div className="row-wrap" style={{ gap: "0.3rem" }}>
+                          {Object.entries(ix.keyPattern || {}).map(([field, dir]) => (
+                            <span key={field} className="explain-key-chip">
+                              {field} {dir === -1 ? "↓" : "↑"}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="badge badge-proposed">COLLSCAN</span>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const QueryInspectorContext = createContext(null);
+
+function resolveInitialTab(inspector, requestedTab) {
+  if (requestedTab === "explain" && inspector?.explain) return "explain";
+  if (requestedTab === "llm" && inspector?.llmCall) return "llm";
+  if (requestedTab === "pre-llm" && inspector?.preLlm) return "pre-llm";
+  return "mql";
+}
+
+export function QueryInspectorProvider({ children }) {
+  const [state, setState] = useState({
+    isOpen: false,
+    inspector: null,
+    title: "Explainable Query Inspector",
+    activeTab: "mql",
+    triggerId: null,
+  });
+
+  const openInspector = useCallback(
+    ({ inspector, title = "Explainable Query Inspector", tab = "mql", triggerId = null }) => {
+      if (!inspector) return;
+      const nextTab = resolveInitialTab(inspector, tab);
+      setState((prev) => {
+        if (
+          prev.isOpen &&
+          triggerId &&
+          prev.triggerId === triggerId &&
+          prev.activeTab === nextTab
+        ) {
+          return { ...prev, isOpen: false };
+        }
+        return {
+          isOpen: true,
+          inspector,
+          title,
+          activeTab: nextTab,
+          triggerId,
+        };
+      });
+    },
+    [],
+  );
+
+  const syncInspector = useCallback((triggerId, inspector, title) => {
+    if (!triggerId || !inspector) return;
+    setState((prev) => {
+      if (!prev.isOpen || prev.triggerId !== triggerId || prev.inspector === inspector) {
+        return prev;
+      }
+      return {
+        ...prev,
+        inspector,
+        title: title || prev.title,
+        activeTab: resolveInitialTab(inspector, prev.activeTab),
+      };
+    });
+  }, []);
+
+  const closeInspector = useCallback(() => {
+    setState((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+  }, []);
+
+  const setActiveTab = useCallback((tab) => {
+    setState((prev) => ({ ...prev, activeTab: tab }));
+  }, []);
+
+  return (
+    <QueryInspectorContext.Provider
+      value={{
+        ...state,
+        openInspector,
+        syncInspector,
+        closeInspector,
+        setActiveTab,
+      }}
+    >
+      {children}
+    </QueryInspectorContext.Provider>
+  );
+}
+
+export function useQueryInspector() {
+  const ctx = useContext(QueryInspectorContext);
+  if (!ctx) {
+    throw new Error("useQueryInspector must be used within a QueryInspectorProvider");
+  }
+  return ctx;
+}
+
+export function QueryTimeTrigger({
   inspector,
   title = "Explainable Query Inspector",
-  containerRef = null,
-  requestedTab = null,
-  tabRequestKey = 0,
+  tab = "mql",
+  label = null,
+  triggerId = null,
+  hideTime = false,
+  className = "",
 }) {
-  const [open, setOpen] = useState(true);
-  const [activeTab, setActiveTab] = useState("mql");
+  const { isOpen, triggerId: activeTriggerId, activeTab, openInspector, syncInspector } =
+    useQueryInspector();
 
+  const resolvedId = triggerId || `${title}:${tab}`;
+
+  useEffect(() => {
+    if (inspector && resolvedId) {
+      syncInspector(resolvedId, inspector, title);
+    }
+  }, [inspector, resolvedId, title, syncInspector]);
+
+  if (!inspector) return null;
+
+  const timing = !hideTime ? getServerTimeMs(inspector) : null;
+  const timeText = timing ? `${timing.value} ms` : null;
+  const isActive = isOpen && activeTriggerId === resolvedId && activeTab === tab;
+
+  const tooltip = [
+    title,
+    timeText
+      ? `(${timeText} ${timing.source === "server" ? "MongoDB executionTimeMillis" : "database time"})`
+      : null,
+    "— click to inspect query",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <button
+      type="button"
+      className={`query-time-trigger ${isActive ? "active" : ""} ${className}`.trim()}
+      title={tooltip}
+      aria-label={tooltip}
+      aria-expanded={isActive}
+      onClick={(e) => {
+        e.stopPropagation();
+        openInspector({ inspector, title, tab, triggerId: resolvedId });
+      }}
+    >
+      <Terminal size={12} aria-hidden="true" className="query-time-icon" />
+      {label ? <span className="query-time-label">{label}</span> : null}
+      {timeText ? <span className="query-time-ms">{timeText}</span> : null}
+    </button>
+  );
+}
+
+export function QueryInspectorDrawer() {
+  const { isOpen, inspector, title, activeTab, setActiveTab, closeInspector } =
+    useQueryInspector();
+
+  const explain = inspector?.explain || null;
   const preLlm = inspector?.preLlm || null;
   const llmCall = inspector?.llmCall || null;
-  const hasTabs = Boolean(preLlm || llmCall);
+  const hasTabs = Boolean(explain || preLlm || llmCall);
+  const headerTiming = getServerTimeMs(inspector);
 
   useEffect(() => {
-    if (requestedTab) {
-      if (requestedTab === "llm" && llmCall) {
-        setActiveTab("llm");
-        setOpen(true);
-      } else if (requestedTab === "pre-llm" && preLlm) {
-        setActiveTab("pre-llm");
-        setOpen(true);
-      } else {
-        setActiveTab("mql");
-        setOpen(true);
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        closeInspector();
       }
-    }
-  }, [requestedTab, tabRequestKey, preLlm, llmCall]);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, closeInspector]);
 
   useEffect(() => {
-    if (!llmCall && activeTab === "llm") {
+    if (!explain && activeTab === "explain") {
+      setActiveTab("mql");
+    } else if (!llmCall && activeTab === "llm") {
       setActiveTab("mql");
     } else if (!preLlm && activeTab === "pre-llm") {
       setActiveTab("mql");
     }
-  }, [preLlm, llmCall, activeTab]);
+  }, [explain, preLlm, llmCall, activeTab, setActiveTab]);
 
-  if (!inspector) return null;
-
-  const consulted = inspector.consultedConceptIds || [];
-  const evidencePaths = inspector.evidencePaths || [];
+  const consulted = inspector?.consultedConceptIds || [];
+  const evidencePaths = inspector?.evidencePaths || [];
 
   return (
-    <section ref={containerRef} className="inspector-box" aria-label={title}>
-      <button
-        type="button"
-        className="inspector-header"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
+    <>
+      <div
+        className={`inspector-drawer-backdrop ${isOpen ? "open" : ""}`}
+        onClick={closeInspector}
+        aria-hidden="true"
+      />
+      <aside
+        className={`inspector-drawer ${isOpen ? "open" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        aria-hidden={!isOpen}
       >
-        <span className="row-wrap">
-          <Terminal size={15} color="#00ed64" aria-hidden="true" />
-          <span>{title}</span>
-          {inspector.operation ? (
-            <span className="badge badge-muted">{inspector.operation}</span>
-          ) : null}
-          {typeof inspector.elapsedMs === "number" ? (
-            <span className="badge badge-accepted">{inspector.elapsedMs} ms</span>
-          ) : null}
-          {inspector.hasMore ? (
-            <span className="badge badge-proposed">PAGINATED (hasMore)</span>
-          ) : null}
-          {inspector.truncated ? (
-            <span className="badge badge-proposed">TRUNCATED / BOUNDED</span>
-          ) : null}
-        </span>
-        <span className="row-wrap" style={{ color: "var(--text-muted)" }}>
-          <span>{open ? (hasTabs ? "Hide" : "Hide MQL") : hasTabs ? "Show" : "Show MQL"}</span>
-          {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-        </span>
-      </button>
+        <div className="inspector-drawer-header">
+          <div className="inspector-drawer-title-group">
+            <div className="row-wrap" style={{ gap: "0.45rem" }}>
+              <Terminal size={16} color="#00ed64" aria-hidden="true" />
+              <span className="inspector-drawer-title">{title}</span>
+            </div>
+            {inspector ? (
+              <div className="row-wrap" style={{ gap: "0.35rem", marginTop: "0.4rem" }}>
+                {inspector.operation ? (
+                  <span className="badge badge-muted">{inspector.operation}</span>
+                ) : null}
+                {headerTiming ? (
+                  <span
+                    className="badge badge-accepted"
+                    title={
+                      headerTiming.source === "server"
+                        ? "MongoDB server-side executionTimeMillis"
+                        : "Database round-trip time measured by the backend"
+                    }
+                  >
+                    DB {headerTiming.value} ms
+                  </span>
+                ) : null}
+                {inspector.hasMore ? (
+                  <span className="badge badge-proposed">PAGINATED (hasMore)</span>
+                ) : null}
+                {inspector.truncated ? (
+                  <span className="badge badge-proposed">TRUNCATED / BOUNDED</span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="inspector-drawer-close"
+            onClick={closeInspector}
+            aria-label="Close query inspector"
+            title="Close (Esc)"
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
 
-      {open ? (
-        <div className="inspector-body stack-sm">
-          {hasTabs ? (
-            <div className="row-wrap" style={{ justifyContent: "space-between" }}>
-              <div className="mode-toggle" role="tablist" aria-label="Inspector view">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === "mql"}
-                  className={`mode-btn ${activeTab === "mql" ? "active" : ""}`}
-                  onClick={() => setActiveTab("mql")}
-                >
-                  MQL
-                </button>
-                {preLlm ? (
+        {inspector ? (
+          <div className="inspector-drawer-body stack-sm">
+            {hasTabs ? (
+              <div className="row-wrap" style={{ justifyContent: "space-between" }}>
+                <div className="mode-toggle" role="tablist" aria-label="Inspector view">
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={activeTab === "pre-llm"}
-                    className={`mode-btn ${activeTab === "pre-llm" ? "active" : ""}`}
-                    onClick={() => setActiveTab("pre-llm")}
+                    aria-selected={activeTab === "mql"}
+                    className={`mode-btn ${activeTab === "mql" ? "active" : ""}`}
+                    onClick={() => setActiveTab("mql")}
                   >
-                    PRE-LLM
+                    MQL
                   </button>
-                ) : null}
-                {llmCall ? (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === "llm"}
-                    className={`mode-btn ${activeTab === "llm" ? "active" : ""}`}
-                    onClick={() => setActiveTab("llm")}
-                  >
-                    LLM Call
-                  </button>
-                ) : null}
-              </div>
-              {activeTab === "llm" && llmCall ? (
-                <div className="row-wrap">
-                  <span className={`badge ${llmCall.executed ? "badge-inherited" : "badge-muted"}`}>
-                    {llmCall.executed ? "LIVE API CALL" : "REPLAY (NOT SENT)"}
-                  </span>
-                  {llmCall.model ? (
-                    <span className="badge badge-muted">{llmCall.model}</span>
+                  {explain ? (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "explain"}
+                      className={`mode-btn ${activeTab === "explain" ? "active" : ""}`}
+                      onClick={() => setActiveTab("explain")}
+                    >
+                      Explain Plan
+                    </button>
                   ) : null}
-                  {typeof llmCall.temperature === "number" ? (
-                    <span className="badge badge-muted">temp: {llmCall.temperature}</span>
+                  {preLlm ? (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "pre-llm"}
+                      className={`mode-btn ${activeTab === "pre-llm" ? "active" : ""}`}
+                      onClick={() => setActiveTab("pre-llm")}
+                    >
+                      PRE-LLM
+                    </button>
+                  ) : null}
+                  {llmCall ? (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "llm"}
+                      className={`mode-btn ${activeTab === "llm" ? "active" : ""}`}
+                      onClick={() => setActiveTab("llm")}
+                    >
+                      LLM Call
+                    </button>
                   ) : null}
                 </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          {activeTab === "pre-llm" && preLlm ? (
-            <div className="stack-sm">
-              <div className="row-wrap">
-                <span
-                  className={`badge ${
-                    preLlm.retrievalEngine === "atlas-rankFusion" ? "badge-accepted" : "badge-proposed"
-                  }`}
-                >
-                  {preLlm.retrievalEngine === "atlas-rankFusion"
-                    ? "ATLAS $rankFusion (autoEmbed + $search)"
-                    : "FALLBACK: IN-MEMORY SCORING"}
-                </span>
-                {preLlm.fallbackReason ? (
-                  <span className="mono" style={{ fontSize: "0.72rem", color: "var(--amber)" }}>
-                    ({preLlm.fallbackReason})
-                  </span>
-                ) : null}
-              </div>
-              {preLlm.breadcrumbNote ? (
-                <div className="callout" style={{ padding: "0.55rem 0.75rem", fontSize: "0.78rem" }}>
-                  {preLlm.breadcrumbNote}
-                </div>
-              ) : null}
-              <div>
-                <div className="kv-key">Pre-LLM MongoDB Aggregation</div>
-                <div className="stack-sm">
-                  {getPreLlmQueries(preLlm).map((code, idx) => (
-                    <CopyableMqlBlock key={idx} code={code} />
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="kv-key">
-                  Top {preLlm.topCandidates?.length || 0} Ranked Candidates &amp; Computed Breadcrumbs
-                </div>
-                <pre className="inspector-pre">{formatJson(preLlm.topCandidates || [])}</pre>
-              </div>
-            </div>
-          ) : activeTab === "llm" && llmCall ? (
-            <div className="stack-sm">
-              {llmCall.note ? (
-                <div className="callout" style={{ padding: "0.55rem 0.75rem", fontSize: "0.78rem" }}>
-                  {llmCall.note}
-                </div>
-              ) : null}
-              {llmCall.endpoint ? (
-                <div className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                  POST <strong style={{ color: "var(--text-pri)" }}>{llmCall.endpoint}</strong>
-                </div>
-              ) : null}
-              <div>
-                <div className="kv-key">System Prompt</div>
-                <pre className="inspector-pre">{llmCall.systemPrompt}</pre>
-              </div>
-              <div>
-                <div className="kv-key">User Payload</div>
-                <pre className="inspector-pre">{formatJson(llmCall.userPayload)}</pre>
-              </div>
-              <div>
-                <div className="kv-key">
-                  {llmCall.executed ? "Model Response (JSON)" : "Fixture Response (JSON)"}
-                </div>
-                <pre className="inspector-pre">{formatJson(llmCall.response)}</pre>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="row-wrap">
-                {consulted.length > 0 ? (
-                  <span className="mono" style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
-                    Consulted concepts ({consulted.length}):{" "}
-                    <strong style={{ color: "var(--text-pri)" }}>{consulted.join(", ")}</strong>
-                  </span>
-                ) : null}
-                {inspector.categoryExpansion?.lateralExcluded ? (
-                  <span className="badge badge-lateral">related-to excluded from category expansion</span>
-                ) : null}
-              </div>
-
-              {evidencePaths.length > 0 ? (
-                <div className="callout" style={{ padding: "0.55rem 0.75rem" }}>
-                  <div className="kv-key" style={{ marginBottom: "0.35rem" }}>
-                    Resolved Hierarchy Evidence Paths (sample of displayed SKUs)
+                {activeTab === "llm" && llmCall ? (
+                  <div className="row-wrap">
+                    <span className={`badge ${llmCall.executed ? "badge-inherited" : "badge-muted"}`}>
+                      {llmCall.executed ? "LIVE API CALL" : "REPLAY (NOT SENT)"}
+                    </span>
+                    {llmCall.model ? (
+                      <span className="badge badge-muted">{llmCall.model}</span>
+                    ) : null}
+                    {typeof llmCall.temperature === "number" ? (
+                      <span className="badge badge-muted">temp: {llmCall.temperature}</span>
+                    ) : null}
                   </div>
-                  <div className="stack-sm" style={{ gap: "0.25rem" }}>
-                    {evidencePaths.slice(0, 6).map((ep) => (
-                      <div key={ep.skuId} className="mono" style={{ fontSize: "0.72rem" }}>
-                        <span style={{ color: "var(--accent)" }}>{ep.skuId}</span>:{" "}
-                        {ep.paths && ep.paths.length > 0
-                          ? ep.paths
-                              .map(
-                                (p) =>
-                                  `[${p.matchType.toUpperCase()}] ${p.path.map((n) => n.label).join(" -> ")}`,
-                              )
-                              .join(" | ")
-                          : "Non-category filter match"}
-                      </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {activeTab === "explain" && explain ? (
+              <ExplainPlanView explain={explain} />
+            ) : activeTab === "pre-llm" && preLlm ? (
+              <div className="stack-sm">
+                <div className="row-wrap">
+                  <span
+                    className={`badge ${
+                      preLlm.retrievalEngine === "atlas-rankFusion" ? "badge-accepted" : "badge-proposed"
+                    }`}
+                  >
+                    {preLlm.retrievalEngine === "atlas-rankFusion"
+                      ? "ATLAS $rankFusion (autoEmbed + $search)"
+                      : "FALLBACK: IN-MEMORY SCORING"}
+                  </span>
+                  {preLlm.fallbackReason ? (
+                    <span className="mono" style={{ fontSize: "0.72rem", color: "var(--amber)" }}>
+                      ({preLlm.fallbackReason})
+                    </span>
+                  ) : null}
+                </div>
+                {preLlm.breadcrumbNote ? (
+                  <div className="callout" style={{ padding: "0.55rem 0.75rem", fontSize: "0.78rem" }}>
+                    {preLlm.breadcrumbNote}
+                  </div>
+                ) : null}
+                <div>
+                  <div className="kv-key">Pre-LLM MongoDB Aggregation</div>
+                  <div className="stack-sm">
+                    {getPreLlmQueries(preLlm).map((code, idx) => (
+                      <CopyableMqlBlock key={idx} code={code} />
                     ))}
                   </div>
                 </div>
-              ) : null}
-
-              <div className="stack-sm">
-                {getInspectorMongoCalls(inspector).map((code, idx) => (
-                  <CopyableMqlBlock key={idx} code={code} />
-                ))}
+                <div>
+                  <div className="kv-key">
+                    Top {preLlm.topCandidates?.length || 0} Ranked Candidates &amp; Computed Breadcrumbs
+                  </div>
+                  <pre className="inspector-pre">{formatJson(preLlm.topCandidates || [])}</pre>
+                </div>
               </div>
-            </>
-          )}
-        </div>
-      ) : null}
-    </section>
+            ) : activeTab === "llm" && llmCall ? (
+              <div className="stack-sm">
+                {llmCall.note ? (
+                  <div className="callout" style={{ padding: "0.55rem 0.75rem", fontSize: "0.78rem" }}>
+                    {llmCall.note}
+                  </div>
+                ) : null}
+                {llmCall.endpoint ? (
+                  <div className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                    POST <strong style={{ color: "var(--text-pri)" }}>{llmCall.endpoint}</strong>
+                  </div>
+                ) : null}
+                <div>
+                  <div className="kv-key">System Prompt</div>
+                  <pre className="inspector-pre">{llmCall.systemPrompt}</pre>
+                </div>
+                <div>
+                  <div className="kv-key">User Payload</div>
+                  <pre className="inspector-pre">{formatJson(llmCall.userPayload)}</pre>
+                </div>
+                <div>
+                  <div className="kv-key">
+                    {llmCall.executed ? "Model Response (JSON)" : "Fixture Response (JSON)"}
+                  </div>
+                  <pre className="inspector-pre">{formatJson(llmCall.response)}</pre>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="row-wrap">
+                  {consulted.length > 0 ? (
+                    <span className="mono" style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
+                      Consulted concepts ({consulted.length}):{" "}
+                      <strong style={{ color: "var(--text-pri)" }}>{consulted.join(", ")}</strong>
+                    </span>
+                  ) : null}
+                  {inspector.categoryExpansion?.lateralExcluded ? (
+                    <span className="badge badge-lateral">related-to excluded from category expansion</span>
+                  ) : null}
+                </div>
+
+                {evidencePaths.length > 0 ? (
+                  <div className="callout" style={{ padding: "0.55rem 0.75rem" }}>
+                    <div className="kv-key" style={{ marginBottom: "0.35rem" }}>
+                      Resolved Hierarchy Evidence Paths (sample of displayed SKUs)
+                    </div>
+                    <div className="stack-sm" style={{ gap: "0.25rem" }}>
+                      {evidencePaths.slice(0, 6).map((ep) => (
+                        <div key={ep.skuId} className="mono" style={{ fontSize: "0.72rem" }}>
+                          <span style={{ color: "var(--accent)" }}>{ep.skuId}</span>:{" "}
+                          {ep.paths && ep.paths.length > 0
+                            ? ep.paths
+                                .map(
+                                  (p) =>
+                                    `[${p.matchType.toUpperCase()}] ${p.path.map((n) => n.label).join(" -> ")}`,
+                                )
+                                .join(" | ")
+                            : "Non-category filter match"}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="stack-sm">
+                  {getInspectorMongoCalls(inspector).map((code, idx) => (
+                    <CopyableMqlBlock key={idx} code={code} />
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        ) : null}
+      </aside>
+    </>
   );
 }

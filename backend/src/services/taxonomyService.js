@@ -1,4 +1,5 @@
 import { sanitizeInspector } from "../db/client.js";
+import { explainAggregate, explainFind } from "../db/explain.js";
 import { MAX_HIERARCHY_DEPTH, MAX_ONTOLOGY_NODES } from "../db/schema.js";
 
 const DB_TIME_LIMIT_MS = 2000;
@@ -134,6 +135,9 @@ export async function getTaxonomyTree(db, taxonomyVersion) {
     }
   }
 
+  const explain = await explainFind(db, "taxonomy_nodes", nodesFilter, {
+    maxTimeMS: DB_TIME_LIMIT_MS,
+  });
   const elapsedMs = Number((performance.now() - started).toFixed(2));
   return {
     taxonomyVersion,
@@ -150,6 +154,8 @@ export async function getTaxonomyTree(db, taxonomyVersion) {
       ],
       limits: { maxNodes: MAX_ONTOLOGY_NODES, dbTimeLimitMs: DB_TIME_LIMIT_MS },
       elapsedMs,
+      executionTimeMillis: explain?.executionTimeMillis ?? null,
+      explain,
     }),
   };
 }
@@ -260,6 +266,17 @@ export async function expandConcept(
     }));
   }
 
+  const explain = executedPipeline
+    ? await explainAggregate(db, "taxonomy_nodes", executedPipeline, {
+        maxTimeMS: DB_TIME_LIMIT_MS,
+      })
+    : await explainFind(
+        db,
+        "taxonomy_nodes",
+        { _id: conceptId, taxonomyVersion },
+        { limit: 1, maxTimeMS: DB_TIME_LIMIT_MS },
+      );
+
   const elapsedMs = Number((performance.now() - started).toFixed(2));
 
   return {
@@ -298,6 +315,8 @@ export async function expandConcept(
       limits: { maxHops: MAX_HIERARCHY_DEPTH, maxNodes: MAX_ONTOLOGY_NODES, dbTimeLimitMs: DB_TIME_LIMIT_MS },
       truncated,
       elapsedMs,
+      executionTimeMillis: explain?.executionTimeMillis ?? null,
+      explain,
     }),
   };
 }
@@ -384,10 +403,15 @@ export async function getConceptDetail(db, conceptId, taxonomyVersion) {
     includeLateral: false,
     taxonomyVersion,
   });
-  const subtreeSkuCount = await db.collection("merchant_skus").countDocuments({
-    taxonomyVersion,
-    conceptIds: { $in: descExpansion.hierarchyConceptIds },
-  });
+  const [subtreeSkuCount, explain] = await Promise.all([
+    db.collection("merchant_skus").countDocuments({
+      taxonomyVersion,
+      conceptIds: { $in: descExpansion.hierarchyConceptIds },
+    }),
+    explainAggregate(db, "taxonomy_nodes", ancestorPipeline, {
+      maxTimeMS: DB_TIME_LIMIT_MS,
+    }),
+  ]);
 
   const elapsedMs = Number((performance.now() - started).toFixed(2));
 
@@ -414,6 +438,8 @@ export async function getConceptDetail(db, conceptId, taxonomyVersion) {
       consultedConceptIds: [conceptId, ...ancestorIds, ...childIds],
       lateralNeighborIds,
       elapsedMs,
+      executionTimeMillis: explain?.executionTimeMillis ?? null,
+      explain,
     }),
   };
 }

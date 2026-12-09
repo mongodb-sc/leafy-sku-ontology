@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import net from "node:net";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { MongoClient } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { getConfig, LOCAL_MONGO_DIR, LOCAL_MONGO_URI_FILE } from "../config.js";
@@ -7,6 +8,62 @@ import { getConfig, LOCAL_MONGO_DIR, LOCAL_MONGO_URI_FILE } from "../config.js";
 let clientInstance = null;
 let dbInstance = null;
 let memoryReplSet = null;
+
+// ---------------------------------------------------------------------------
+// Per-request database time
+//
+// Every API request gets its own timing store (via AsyncLocalStorage). The driver's
+// command monitoring events report each command's start and end; the elapsed time
+// between them is the database round trip (driver checkout + network + server execution).
+// Only that time is summed, so LLM calls and in-process work are excluded.
+// ---------------------------------------------------------------------------
+const dbTimingStorage = new AsyncLocalStorage();
+const inflightCommands = new Map();
+// Connection handshake commands are not query work; skip them if they occur mid-request.
+const HANDSHAKE_COMMANDS = new Set(["hello", "isMaster", "ismaster", "saslStart", "saslContinue"]);
+
+function roundMs(value) {
+  return Number(value.toFixed(2));
+}
+
+function attachCommandTimingListeners(client) {
+  client.on("commandStarted", (event) => {
+    if (HANDSHAKE_COMMANDS.has(event.commandName)) return;
+    inflightCommands.set(event.requestId, {
+      store: dbTimingStorage.getStore() ?? null,
+      startedAt: performance.now(),
+    });
+  });
+
+  const finish = (event) => {
+    const record = inflightCommands.get(event.requestId);
+    if (!record) return;
+    inflightCommands.delete(event.requestId);
+    if (!record.store) return;
+    record.store.totalMs += performance.now() - record.startedAt;
+    record.store.ops += 1;
+  };
+  client.on("commandSucceeded", finish);
+  client.on("commandFailed", finish);
+}
+
+/**
+ * Express middleware: starts a timing context for the request. When a route responds
+ * with a JSON body that carries an `inspector`, the summed database time is written to
+ * `inspector.dbTimeMs` (and the number of commands to `inspector.dbOpCount`).
+ */
+export function dbTimingMiddleware(req, res, next) {
+  const store = { totalMs: 0, ops: 0 };
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    if (body && typeof body === "object" && body.inspector && typeof body.inspector === "object") {
+      body.inspector.dbTimeMs = roundMs(store.totalMs);
+      body.inspector.dbOpCount = store.ops;
+    }
+    return originalJson(body);
+  };
+  dbTimingStorage.run(store, next);
+}
 
 function isPortListening(port, host = "127.0.0.1") {
   return new Promise((resolve) => {
@@ -67,7 +124,9 @@ export async function connectDb(options = {}) {
     connectTimeoutMS: 10000,
     socketTimeoutMS: 30000,
     serverSelectionTimeoutMS: 8000,
-  });
+    monitorCommands: true,
+      });
+  attachCommandTimingListeners(clientInstance);
   await clientInstance.connect();
   dbInstance = clientInstance.db(options.dbName || cfg.dbName);
   return { db: dbInstance, client: clientInstance, source };

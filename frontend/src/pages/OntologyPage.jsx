@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowRight, GitBranch, Network, Plus } from "lucide-react";
 import { api } from "../api/client.js";
 import { OntologyGraph } from "../components/OntologyGraph.jsx";
-import { QueryInspector } from "../components/QueryInspector.jsx";
+import { QueryTimeTrigger } from "../components/QueryInspector.jsx";
 
 function slugify(text) {
   return String(text || "")
@@ -90,6 +90,7 @@ export function OntologyPage({
   const [loading, setLoading] = useState(false);
   const [expandedSet, setExpandedSet] = useState(() => new Set(["beverage", "food", "electronics", "experience", "alcohol", "seafood", "fatty-fish", "salmon", "performing-arts", "theater", "live-music"]));
   const [missingQueue, setMissingQueue] = useState([]);
+  const [missingQueueInspector, setMissingQueueInspector] = useState(null);
   const [publishingItem, setPublishingItem] = useState(null);
   const [publishForm, setPublishForm] = useState({
     conceptId: "",
@@ -106,7 +107,10 @@ export function OntologyPage({
   const loadMissingQueue = () => {
     api
       .getTaggingState()
-      .then((res) => setMissingQueue(res.missingConceptQueue || []))
+      .then((res) => {
+        setMissingQueue(res.missingConceptQueue || []);
+        if (res.inspector) setMissingQueueInspector(res.inspector);
+      })
       .catch(() => {});
   };
 
@@ -222,7 +226,14 @@ export function OntologyPage({
                 <GitBranch size={16} color="#00ed64" aria-hidden="true" />
                 <span>Single-Parent Taxonomy</span>
               </span>
-              <span className="badge badge-muted">{treeData?.concepts?.length || 0} nodes</span>
+              <span className="row-wrap" style={{ gap: "0.35rem" }}>
+                <span className="badge badge-muted">{treeData?.concepts?.length || 0} nodes</span>
+                <QueryTimeTrigger
+                  inspector={treeData?.inspector}
+                  title="Single-Parent Taxonomy Tree MQL"
+                  triggerId="ontology-tree"
+                />
+              </span>
             </div>
             <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
               Roots have depth 0; max depth 6 edges. Depth &amp; breadcrumbs are computed dynamically from{" "}
@@ -246,7 +257,14 @@ export function OntologyPage({
           <div className="card" aria-label="Missing-concept queue">
             <div className="card-title">
               <span>Missing-Concept Queue</span>
-              <span className="badge badge-proposed">{missingQueue.length} queued</span>
+              <span className="row-wrap" style={{ gap: "0.35rem" }}>
+                <span className="badge badge-proposed">{missingQueue.length} queued</span>
+                <QueryTimeTrigger
+                  inspector={missingQueueInspector}
+                  title="Missing-Concept Queue MQL"
+                  triggerId="ontology-missing-queue"
+                />
+              </span>
             </div>
             {publishMsg ? (
               <div className="callout callout-ok" style={{ marginBottom: "0.5rem" }}>
@@ -409,14 +427,21 @@ export function OntologyPage({
                   </>
                 ) : null}
               </span>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => onFilterCatalogByConcept(selectedConceptId)}
-              >
-                Filter Catalog by Concept
-                <ArrowRight size={13} />
-              </button>
+              <div className="row-wrap">
+                <QueryTimeTrigger
+                  inspector={detail?.inspector}
+                  title={`Concept Detail MQL (${selectedConceptId})`}
+                  triggerId="ontology-concept-detail"
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onFilterCatalogByConcept(selectedConceptId)}
+                >
+                  Filter Catalog by Concept
+                  <ArrowRight size={13} />
+                </button>
+              </div>
             </div>
 
             {detail ? (
@@ -518,7 +543,14 @@ export function OntologyPage({
           {/* Neighborhood Controls + Bounded D3 Graph */}
           <div className="card">
             <div className="card-title">
-              <span>Bounded $graphLookup Neighborhood</span>
+              <span className="row-wrap">
+                <span>Bounded $graphLookup Neighborhood</span>
+                <QueryTimeTrigger
+                  inspector={expansion?.inspector}
+                  title="Ontology Traversal ($graphLookup Pipeline + Lateral Filter)"
+                  triggerId="ontology-neighborhood"
+                />
+              </span>
               <div className="row-wrap">
                 <div className="mode-toggle" role="group" aria-label="Traversal direction">
                   <button
@@ -578,11 +610,6 @@ export function OntologyPage({
           </div>
         </section>
       </div>
-
-      <QueryInspector
-        inspector={expansion?.inspector || detail?.inspector}
-        title="Ontology Traversal Inspector ($graphLookup Pipeline + Lateral Filter)"
-      />
     </div>
   );
 }

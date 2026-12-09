@@ -1,4 +1,5 @@
 import { sanitizeInspector } from "../db/client.js";
+import { explainAggregate, explainFind } from "../db/explain.js";
 import { MAX_CATALOG_PAGE_SIZE, MAX_HIERARCHY_DEPTH, MAX_ONTOLOGY_NODES } from "../db/schema.js";
 import { MERCHANTS } from "../seed/merchantsData.js";
 import { clampHops, expandConcept, resolveBreadcrumbsForConceptIds } from "./taxonomyService.js";
@@ -41,7 +42,10 @@ export async function getCatalogMeta(db, taxonomyVersion) {
 export async function getSkuById(db, skuId, taxonomyVersion) {
   const started = performance.now();
   const filter = { _id: skuId, taxonomyVersion };
-  const sku = await db.collection("merchant_skus").findOne(filter, { maxTimeMS: DB_TIME_LIMIT_MS });
+  const [sku, explain] = await Promise.all([
+    db.collection("merchant_skus").findOne(filter, { maxTimeMS: DB_TIME_LIMIT_MS }),
+    explainFind(db, "merchant_skus", filter, { limit: 1, maxTimeMS: DB_TIME_LIMIT_MS }),
+  ]);
   if (!sku) return null;
 
   const breadcrumbs = await resolveBreadcrumbsForConceptIds(db, sku.conceptIds, taxonomyVersion);
@@ -62,6 +66,8 @@ export async function getSkuById(db, skuId, taxonomyVersion) {
       filter,
       consultedConceptIds: sku.conceptIds || [],
       elapsedMs,
+      executionTimeMillis: explain?.executionTimeMillis ?? null,
+      explain,
     }),
   };
 }
@@ -662,14 +668,27 @@ export async function querySkus(
     };
   });
 
-  const elapsedMs = Number((performance.now() - started).toFixed(2));
-
   const sortByMode =
     mode === "browse"
       ? { _id: 1 }
       : mode === "keyword"
         ? { searchScore: -1, _id: 1 }
         : { vectorSearchScore: -1 };
+
+  const [explain, facetExplain] = await Promise.all([
+    resultsPipeline
+      ? explainAggregate(db, resultsCollection, resultsPipeline, { maxTimeMS: DB_TIME_LIMIT_MS })
+      : explainFind(db, resultsCollection, mqlFilter, {
+          sort: sortByMode,
+          limit: clampedLimit,
+          maxTimeMS: DB_TIME_LIMIT_MS,
+        }),
+    facetPipeline
+      ? explainAggregate(db, resultsCollection, facetPipeline, { maxTimeMS: DB_TIME_LIMIT_MS })
+      : Promise.resolve(null),
+  ]);
+
+  const elapsedMs = Number((performance.now() - started).toFixed(2));
 
   return {
     mode,
@@ -741,6 +760,9 @@ export async function querySkus(
       hasMore,
       truncated,
       elapsedMs,
+      executionTimeMillis: explain?.executionTimeMillis ?? null,
+      explain,
+      facetExplain,
     }),
   };
 }

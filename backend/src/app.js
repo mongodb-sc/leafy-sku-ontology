@@ -6,6 +6,7 @@ import { getConfig, REPO_ROOT } from "./config.js";
 import skusRouter from "./routes/skus.js";
 import taxonomyRouter from "./routes/taxonomy.js";
 import taggingRouter from "./routes/tagging.js";
+import { dbTimingMiddleware } from "./db/client.js";
 
 export function createApp() {
   const app = express();
@@ -21,6 +22,7 @@ export function createApp() {
     });
   });
 
+  app.use("/api", dbTimingMiddleware);
   app.use("/api/skus", skusRouter);
   app.use("/api/taxonomy", taxonomyRouter);
   app.use("/api/tagging", taggingRouter);

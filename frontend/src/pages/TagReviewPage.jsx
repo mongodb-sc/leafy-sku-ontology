@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Code2, HelpCircle, Link2, Plus, Sparkles, Tag, XCircle } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, HelpCircle, Link2, Plus, Sparkles, Tag, XCircle } from "lucide-react";
 import { api } from "../api/client.js";
-import { QueryInspector } from "../components/QueryInspector.jsx";
+import { QueryTimeTrigger } from "../components/QueryInspector.jsx";
 import { SkuImage } from "../components/SkuImage.jsx";
 
 function slugify(text) {
@@ -10,28 +10,6 @@ function slugify(text) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-}
-
-function InspectButton({ onClick, title, label }) {
-  return (
-    <button
-      type="button"
-      className="btn btn-sm"
-      title={title}
-      aria-label={title}
-      onClick={onClick}
-      style={{
-        padding: "0.18rem 0.42rem",
-        fontSize: "0.7rem",
-        gap: "0.25rem",
-        display: "inline-flex",
-        alignItems: "center",
-      }}
-    >
-      <Code2 size={12} aria-hidden="true" />
-      {label ? <span>{label}</span> : null}
-    </button>
-  );
 }
 
 export function TagReviewPage({
@@ -59,30 +37,17 @@ export function TagReviewPage({
     synonyms: "",
     attachToSku: true,
   });
-  const [inspector, setInspector] = useState(null);
   const [queueInspector, setQueueInspector] = useState(null);
   const [skuInspector, setSkuInspector] = useState(null);
   const [suggestInspector, setSuggestInspector] = useState(null);
   const [decisionInspector, setDecisionInspector] = useState(null);
-  const [requestedTab, setRequestedTab] = useState(null);
-  const [tabRequestKey, setTabRequestKey] = useState(0);
-  const inspectorRef = useRef(null);
+  const [publishInspector, setPublishInspector] = useState(null);
   const [liveError, setLiveError] = useState(null);
   const [saveBanner, setSaveBanner] = useState(null);
   const [busy, setBusy] = useState(false);
   const [liveModels, setLiveModels] = useState([]);
   const [selectedModel, setSelectedModel] = useState("");
   const [liveModelsError, setLiveModelsError] = useState(null);
-
-  const openInspector = (payload, tab = "mql") => {
-    if (!payload) return;
-    setInspector(payload);
-    setRequestedTab(tab);
-    setTabRequestKey((k) => k + 1);
-    requestAnimationFrame(() => {
-      inspectorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-  };
 
   const loadTaggingState = async () => {
     const res = await api.getTaggingState();
@@ -115,7 +80,6 @@ export function TagReviewPage({
         setCanonicalDraft(res.sku?.canonicalProductId || "");
         setManualConceptId("");
         setSkuInspector(res.inspector);
-        setInspector(res.inspector);
       })
       .catch(() => {});
     return () => {
@@ -155,7 +119,6 @@ export function TagReviewPage({
       setActiveReview(res.review);
       setSkuDetail((prev) => ({ ...(prev || {}), ...res.sku }));
       setSuggestInspector(res.inspector);
-      setInspector(res.inspector);
       const init = {};
       for (const s of res.review.suggestions || []) {
         init[s.conceptId] = s.decision || "pending";
@@ -216,7 +179,6 @@ export function TagReviewPage({
       });
       setActiveReview(res.review);
       setDecisionInspector(res.inspector);
-      setInspector(res.inspector);
       const refreshedSku = await api.getSku(res.sku._id);
       setSkuDetail(refreshedSku.sku);
       await loadTaggingState();
@@ -244,7 +206,6 @@ export function TagReviewPage({
       });
       setSkuDetail(res.sku);
       setSkuInspector(res.inspector);
-      setInspector(res.inspector);
       await loadTaggingState();
       onSkuUpdated?.();
     } catch (err) {
@@ -265,7 +226,6 @@ export function TagReviewPage({
       });
       setSkuDetail(res.sku);
       setSkuInspector(res.inspector);
-      setInspector(res.inspector);
       setManualConceptId("");
       await loadTaggingState();
       onSkuUpdated?.();
@@ -289,7 +249,6 @@ export function TagReviewPage({
       setSkuDetail(res.sku);
       setCanonicalDraft(res.sku?.canonicalProductId || "");
       setSkuInspector(res.inspector);
-      setInspector(res.inspector);
       await loadTaggingState();
       onSkuUpdated?.();
       setSaveBanner(
@@ -340,7 +299,7 @@ export function TagReviewPage({
         },
       );
       setPublishingItem(null);
-      setInspector(res.inspector);
+      if (res.inspector) setPublishInspector(res.inspector);
       if (selectedSkuId) {
         const refreshedSku = await api.getSku(selectedSkuId);
         setSkuDetail(refreshedSku.sku);
@@ -461,12 +420,11 @@ export function TagReviewPage({
               <span>Review Queue SKUs</span>
               <span className="row-wrap" style={{ gap: "0.35rem" }}>
                 <span className="badge badge-muted">{state?.reviewableSkus?.length || 0}</span>
-                {queueInspector ? (
-                  <InspectButton
-                    title="Inspect Review Queue MQL"
-                    onClick={() => openInspector(queueInspector, "mql")}
-                  />
-                ) : null}
+                <QueryTimeTrigger
+                  inspector={queueInspector}
+                  title="Review Queue SKUs MQL"
+                  triggerId="tagging-queue"
+                />
               </span>
             </div>
             <div className="stack-sm">
@@ -502,8 +460,15 @@ export function TagReviewPage({
           <section className="card" aria-label="Missing-concept queue">
             <div className="card-title">
               <span>Missing-Concept Queue</span>
-              <span className="badge badge-proposed">
-                {state?.missingConceptQueue?.length || 0} queued
+              <span className="row-wrap" style={{ gap: "0.35rem" }}>
+                <span className="badge badge-proposed">
+                  {state?.missingConceptQueue?.length || 0} queued
+                </span>
+                <QueryTimeTrigger
+                  inspector={publishInspector || queueInspector}
+                  title="Missing-Concept Queue MQL"
+                  triggerId="tagging-missing-queue"
+                />
               </span>
             </div>
             <p style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.6rem" }}>
@@ -659,12 +624,11 @@ export function TagReviewPage({
                   <Sparkles size={16} color="#00ed64" aria-hidden="true" />
                   <span>Incoming SKU Facts</span>
                   <span className="badge badge-muted">{skuDetail._id}</span>
-                  {skuInspector ? (
-                    <InspectButton
-                      title="Inspect SKU lookup MQL"
-                      onClick={() => openInspector(skuInspector, "mql")}
-                    />
-                  ) : null}
+                  <QueryTimeTrigger
+                    inspector={skuInspector}
+                    title={`SKU Lookup & Classification MQL (${skuDetail._id})`}
+                    triggerId="tagging-sku-facts"
+                  />
                 </span>
                 <button
                   type="button"
@@ -865,18 +829,19 @@ export function TagReviewPage({
                   <span className="badge badge-muted">
                     UNCERTAINTY: {activeReview.uncertainty?.toUpperCase()}
                   </span>
+                  <QueryTimeTrigger
+                    inspector={decisionInspector || suggestInspector}
+                    title="Tagging & Review Transaction MQL"
+                    triggerId="tagging-review-mql"
+                  />
                   {suggestInspector?.llmCall ? (
-                    <InspectButton
-                      title="Inspect LLM Call prompt & response"
+                    <QueryTimeTrigger
+                      inspector={suggestInspector}
+                      title="LLM Tagging Call (Prompt & Response)"
+                      tab="llm"
                       label="LLM"
-                      onClick={() => openInspector(suggestInspector, "llm")}
-                    />
-                  ) : null}
-                  {decisionInspector || suggestInspector ? (
-                    <InspectButton
-                      title="Inspect Review MQL"
-                      label="MQL"
-                      onClick={() => openInspector(decisionInspector || suggestInspector, "mql")}
+                      hideTime
+                      triggerId="tagging-review-llm"
                     />
                   ) : null}
                 </span>
@@ -900,10 +865,13 @@ export function TagReviewPage({
                     Bounded Retrieved Candidates ({activeReview.candidateIds?.length || 0} / max 10)
                   </span>
                   {suggestInspector?.preLlm ? (
-                    <InspectButton
-                      title="Inspect Pre-LLM candidate retrieval & dynamic breadcrumbs"
+                    <QueryTimeTrigger
+                      inspector={suggestInspector}
+                      title="Pre-LLM Candidate Retrieval ($rankFusion + $graphLookup)"
+                      tab="pre-llm"
                       label="PRE-LLM"
-                      onClick={() => openInspector(suggestInspector, "pre-llm")}
+                      hideTime
+                      triggerId="tagging-review-pre-llm"
                     />
                   ) : null}
                 </div>
@@ -1079,14 +1047,6 @@ export function TagReviewPage({
           )}
         </section>
       </div>
-
-      <QueryInspector
-        inspector={inspector}
-        title="Tagging & Review Transaction Inspector"
-        containerRef={inspectorRef}
-        requestedTab={requestedTab}
-        tabRequestKey={tabRequestKey}
-      />
     </div>
   );
 }
